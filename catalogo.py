@@ -80,6 +80,11 @@ CATALOGO: list[Estrategia] = [
                mercados=("op",),
                descricao="Fecha fora da banda de 2 desvios com RSI 14 em extremo (30/70); "
                          "entra contra, expiração 5 min. NÃO VALIDADA."),
+    Estrategia("sup_res_m5", "Suporte e resistência M15 (exp 5 min)", "sup_res",
+               {"exp": 5, "n_pivo": 2, "min_toques": 2, "tol_atr": 0.25, "pavio": 0.6},
+               mercados=("op",),
+               descricao="Nível do M15 com 2 ou mais toques; entra a favor da rejeição quando a vela "
+                         "encosta com pavio longo (>60%); expiração 5 min. NÃO VALIDADA."),
     Estrategia("humor_70", "Contra a multidão (humor 70%)", "humor", {"limite": 0.70, "exp": 1},
                mercados=("otc",), validavel=False,
                descricao="70% ou mais dos traders de um lado → entra do outro, expiração 1 min. "

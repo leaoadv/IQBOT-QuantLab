@@ -85,6 +85,25 @@ def features_base(df: pd.DataFrame) -> pd.DataFrame:
     return f
 
 
+def features_sup_res(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25) -> pd.DataFrame:
+    """features_base mais os níveis do M15 e os pavios da vela (estratégia 3).
+
+    Fica fora de features_base de propósito: os níveis custam um laço sobre as barras
+    M15, e as outras famílias não precisam deles.
+    """
+    f = features_base(df)
+    faixa = df["high"] - df["low"]
+    util = faixa.where(faixa > 0)                 # vela sem amplitude -> pavio 0, não NaN
+    f["pavio_sup"] = ((df["high"] - np.maximum(df["open"], df["close"])) / util).fillna(0.0)
+    f["pavio_inf"] = ((np.minimum(df["open"], df["close"]) - df["low"]) / util).fillna(0.0)
+    f["vela_high"] = df["high"]
+    f["vela_low"] = df["low"]
+    niveis = niveis_sr(df, n_pivo=n_pivo, tol_atr=tol_atr)
+    for col in ("res", "sup", "toques_res", "toques_sup", "tol"):
+        f[col] = niveis[col]
+    return f
+
+
 def features_dxy(df: pd.DataFrame, usd_index: pd.Series, exposicao: int) -> pd.DataFrame:
     """usd_index: log do índice do dólar (alinhado ao df). exposicao: +1 se o par
     sobe quando o dólar sobe (USDJPY), -1 se cai (EURUSD)."""
@@ -143,6 +162,106 @@ def _sig_bollinger(f, p):
     bz = f["boll_z"].to_numpy()
     gat = np.abs(bz) > p["k"]
     return np.where(gat, p["lado"] * np.sign(bz), 0)
+
+
+def _juntar_pivo(clusters: list[list], preco: float, largura: float, barra: int) -> None:
+    """Soma o pivô ao cluster mais próximo dentro da largura, ou abre um cluster novo.
+    Cada cluster é [preço (mediana corrente), toques, última barra que tocou]."""
+    melhor, dist = None, largura
+    for c in clusters:
+        d = abs(c[0] - preco)
+        if d <= dist:
+            melhor, dist = c, d
+    if melhor is None:
+        clusters.append([preco, 1, barra])
+    else:
+        melhor[0] = (melhor[0] * melhor[1] + preco) / (melhor[1] + 1)
+        melhor[1] += 1
+        melhor[2] = barra
+
+
+def niveis_sr(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25) -> pd.DataFrame:
+    """Níveis de suporte e resistência do M15, de forma CAUSAL.
+
+    Um topo é uma barra M15 cujo high supera ESTRITAMENTE as n_pivo barras de cada
+    lado (fundo: espelho com o low). O pivô só é CONFIRMADO n_pivo barras depois — é
+    isso que mantém a função causal. Pivôs a menos de 2 tolerâncias viram o mesmo
+    nível; o nível só conta a partir de 2 toques, e sai de cena após 5 dias parado.
+
+    Alinhado ao índice do df: res/sup (preço do nível acima/abaixo do fechamento),
+    toques_res/toques_sup e tol (a tolerância em preço).
+    """
+    vazio = pd.DataFrame({"res": np.nan, "sup": np.nan, "toques_res": 0.0,
+                          "toques_sup": 0.0, "tol": np.nan}, index=df.index)
+    m15 = df.resample("15min").agg({"open": "first", "high": "max",
+                                    "low": "min", "close": "last"}).dropna()
+    # Só barras COMPLETAS: uma barra ainda em formação mudaria de valor com velas
+    # futuras, e com ela um pivô já confirmado — seria olhar o futuro.
+    if len(df):
+        m15 = m15[m15.index + pd.Timedelta(minutes=14) <= df.index[-1]]
+    nb = len(m15)
+    if nb < 2 * n_pivo + 1:
+        return vazio
+    h = m15["high"].to_numpy()
+    l = m15["low"].to_numpy()
+    fech = m15["close"].to_numpy()
+    tol = (tol_atr * ind.atr(m15, 14)).to_numpy()
+    # fractal estrito, vetorizado: máximo das n_pivo barras antes e depois
+    hs, ls = pd.Series(h), pd.Series(l)
+    rev_h, rev_l = pd.Series(h[::-1]), pd.Series(l[::-1])
+    max_antes = hs.shift(1).rolling(n_pivo).max().to_numpy()
+    max_depois = rev_h.shift(1).rolling(n_pivo).max().to_numpy()[::-1]
+    min_antes = ls.shift(1).rolling(n_pivo).min().to_numpy()
+    min_depois = rev_l.shift(1).rolling(n_pivo).min().to_numpy()[::-1]
+    topo = (h > max_antes) & (h > max_depois)
+    fundo = (l < min_antes) & (l < min_depois)
+    res_a = np.full(nb, np.nan)
+    sup_a = np.full(nb, np.nan)
+    tr_a = np.zeros(nb)
+    ts_a = np.zeros(nb)
+    cl_r: list[list] = []
+    cl_s: list[list] = []
+    tempos = m15.index
+    for t in range(nb):
+        j = t - n_pivo                      # o pivô do centro j fica confirmado agora
+        if j >= 0 and np.isfinite(tol[t]):
+            if topo[j]:
+                _juntar_pivo(cl_r, h[j], 2 * tol[t], t)
+            if fundo[j]:
+                _juntar_pivo(cl_s, l[j], 2 * tol[t], t)
+        velho = tempos[t] - pd.Timedelta(days=5)
+        cl_r[:] = [c for c in cl_r if tempos[c[2]] >= velho]
+        cl_s[:] = [c for c in cl_s if tempos[c[2]] >= velho]
+        acima = [c for c in cl_r if c[1] >= 2 and c[0] > fech[t]]
+        abaixo = [c for c in cl_s if c[1] >= 2 and c[0] < fech[t]]
+        if acima:
+            melhor = min(acima, key=lambda c: c[0] - fech[t])
+            res_a[t], tr_a[t] = melhor[0], melhor[1]
+        if abaixo:
+            melhor = min(abaixo, key=lambda c: fech[t] - c[0])
+            sup_a[t], ts_a[t] = melhor[0], melhor[1]
+    saida = pd.DataFrame({"res": res_a, "sup": sup_a, "toques_res": tr_a,
+                          "toques_sup": ts_a, "tol": tol}, index=tempos)
+    # A barra rotulada T só é conhecida a partir de T+15min: o deslocamento impede
+    # que a vela em formação use um nível que ainda não existia.
+    saida.index = saida.index + pd.Timedelta(minutes=15)
+    return saida.reindex(df.index, method="ffill").fillna(
+        {"toques_res": 0.0, "toques_sup": 0.0})
+
+
+def _sig_sup_res(f, p):
+    """Entra a favor da rejeição: a vela encosta num nível do M15 com 2 ou mais toques
+    e fecha com pavio longo contra ele. Resistência rejeitada -> PUT; suporte -> CALL."""
+    min_toques = int(p.get("min_toques", 2))
+    limite = float(p.get("pavio", 0.6))
+    res, sup = f["res"].to_numpy(), f["sup"].to_numpy()
+    tol = np.nan_to_num(f["tol"].to_numpy(), nan=0.0)
+    hi, lo = f["vela_high"].to_numpy(), f["vela_low"].to_numpy()
+    toca_res = np.isfinite(res) & (lo <= res + tol) & (hi >= res - tol)
+    toca_sup = np.isfinite(sup) & (hi >= sup - tol) & (lo <= sup + tol)
+    put = toca_res & (f["toques_res"].to_numpy() >= min_toques) & (f["pavio_sup"].to_numpy() > limite)
+    call = toca_sup & (f["toques_sup"].to_numpy() >= min_toques) & (f["pavio_inf"].to_numpy() > limite)
+    return np.where(put, -1, np.where(call, 1, 0))
 
 
 def _sig_rsi_boll(f, p):
@@ -222,6 +341,7 @@ class Familia:
     regra: Callable
     grade: dict = field(default_factory=dict)  # parâmetros (sem 'lado' e 'exp')
     precisa_dxy: bool = False
+    precisa_sr: bool = False                   # usa os níveis do M15 (features_sup_res)
 
     def combinacoes(self):
         chaves = list(self.grade)
@@ -247,6 +367,8 @@ FAMILIAS: dict[str, Familia] = {
                          _sig_ema_cross, {}),
     "rsi_boll": Familia("rsi_boll", "Reversão: fecha fora da Bollinger com RSI 14 em extremo (30/70)",
                         _sig_rsi_boll, {}),
+    "sup_res": Familia("sup_res", "Suporte/resistência do M15: rejeição com pavio longo no nível",
+                       _sig_sup_res, {}, precisa_sr=True),
     "humor": Familia("humor", "Contra a multidão: opera contra a maioria dos traders (humor da IQ) — só ao vivo",
                      _sig_humor, {"limite": [0.6, 0.7, 0.8]}),
     "confluencia": Familia("confluencia", "Confluência: n ou mais sinais de reversão concordando (RSI, Bollinger, "
@@ -263,6 +385,8 @@ def calcular_features(df: pd.DataFrame, familia: str, usd_index: pd.Series | Non
         if usd_index is None:
             raise ValueError("família dxy precisa do índice do dólar")
         return features_dxy(df, usd_index, exposicao)
+    if FAMILIAS[familia].precisa_sr:
+        return features_sup_res(df)
     return features_base(df)
 
 
