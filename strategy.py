@@ -145,6 +145,15 @@ def _sig_bollinger(f, p):
     return np.where(gat, p["lado"] * np.sign(bz), 0)
 
 
+def _sig_rsi_boll(f, p):
+    """Reversão: só entra quando a Bollinger e o RSI apontam para o MESMO lado —
+    fechou abaixo da banda inferior com RSI < 30 (CALL), ou acima da superior com
+    RSI > 70 (PUT). Reusa os votos v_boll e v_rsi de features_base."""
+    b = f["v_boll"].to_numpy()
+    r = f["v_rsi"].to_numpy()
+    return np.where((b != 0) & (r == b), b, 0)
+
+
 def _sig_ema_cross(f, p):
     """Cruzamento das médias 9/21: CALL quando a rápida cruza para cima, PUT para baixo."""
     d = f["ema_dif"].to_numpy()
@@ -236,6 +245,8 @@ FAMILIAS: dict[str, Familia] = {
                          _sig_seq, {"n": [3, 4, 5, 6]}),
     "ema_cross": Familia("ema_cross", "Cruzamento das médias exponenciais 9/21 (tendência)",
                          _sig_ema_cross, {}),
+    "rsi_boll": Familia("rsi_boll", "Reversão: fecha fora da Bollinger com RSI 14 em extremo (30/70)",
+                        _sig_rsi_boll, {}),
     "humor": Familia("humor", "Contra a multidão: opera contra a maioria dos traders (humor da IQ) — só ao vivo",
                      _sig_humor, {"limite": [0.6, 0.7, 0.8]}),
     "confluencia": Familia("confluencia", "Confluência: n ou mais sinais de reversão concordando (RSI, Bollinger, "

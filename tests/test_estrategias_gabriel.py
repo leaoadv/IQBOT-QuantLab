@@ -41,3 +41,31 @@ def test_ema_cross_serie_curta_nao_sinaliza():
     f = st.features_base(_serie(list(np.linspace(1.10, 1.12, 15))))   # < 21 velas
     s = st.gerar_sinais(f, "ema_cross", {"exp": 5})
     assert (s == 0).all()
+
+
+# --------------------------------------------------------------- estratégia 2
+
+def test_rsi_boll_entra_so_com_os_dois_de_acordo():
+    f = pd.DataFrame({"v_rsi": [1.0, 1.0, -1.0, 0.0, -1.0],
+                      "v_boll": [1.0, 0.0, -1.0, 1.0, 1.0]})
+    s = st.gerar_sinais(f, "rsi_boll", {"exp": 5})
+    assert list(s) == [1, 0, -1, 0, 0]
+
+
+def test_rsi_boll_em_queda_forte_gera_call():
+    # 40 velas quase paradas (banda estreita) e depois uma queda forte: fecha abaixo
+    # da banda inferior com RSI < 30. Queda ACELERADA, não linear: numa tendência
+    # linear o preço anda junto com o desvio e nunca sai de 2 desvios.
+    calmas = [1.10 + 0.0001 * (-1) ** i for i in range(40)]
+    queda = [1.10 - 0.001 * (i + 1) for i in range(10)]
+    df = _serie(calmas + queda)
+    f = st.features_base(df)
+    s = st.gerar_sinais(f, "rsi_boll", {"exp": 5})
+    assert (s == 1).sum() >= 1
+    i = int(np.flatnonzero(s == 1)[-1])
+    assert f["v_rsi"].iloc[i] == 1 and f["v_boll"].iloc[i] == 1
+
+
+def test_rsi_boll_serie_curta_nao_sinaliza():
+    s = st.gerar_sinais(st.features_base(_serie([1.10] * 15)), "rsi_boll", {"exp": 5})
+    assert (s == 0).all()

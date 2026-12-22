@@ -76,6 +76,10 @@ CATALOGO: list[Estrategia] = [
                mercados=("op",),
                descricao="Mesmo cruzamento, expiração 15 min (só entra em vela múltipla de 15). "
                          "NÃO VALIDADA."),
+    Estrategia("rsi_boll_m5", "RSI + Bollinger (exp 5 min)", "rsi_boll", {"exp": 5},
+               mercados=("op",),
+               descricao="Fecha fora da banda de 2 desvios com RSI 14 em extremo (30/70); "
+                         "entra contra, expiração 5 min. NÃO VALIDADA."),
     Estrategia("humor_70", "Contra a multidão (humor 70%)", "humor", {"limite": 0.70, "exp": 1},
                mercados=("otc",), validavel=False,
                descricao="70% ou mais dos traders de um lado → entra do outro, expiração 1 min. "
