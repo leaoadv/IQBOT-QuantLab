@@ -1,4 +1,6 @@
 """O relatório que compara as 3 estratégias nos 2 braços de gestão."""
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -69,3 +71,20 @@ def test_braco_com_gale_mostra_o_efeito_da_trava_de_valor():
     assert travadas, "faltou a linha com a trava do config"
     sem_trava = [l for l in linhas if l["braco"].startswith("ate 2") and l.get("trava") == "nenhuma"]
     assert sem_trava and travadas[0]["resultado"] != sem_trava[0]["resultado"]
+
+
+def test_html_declara_o_periodo_real_e_os_buracos():
+    """Chamar de '2 anos' uma série à qual faltam meses seria o número mais enganoso do
+    relatório: o período que de fato foi medido tem de aparecer."""
+    df = sintetico.gerar(20, seed=3)
+    tabela = testar.montar_tabela([testar.avaliar(df, "ema_cross_m5", 0.8, par="EURUSD")])
+    cobertura = {"EURUSD": {"de": "2025-02-03", "ate": "2025-04-30", "velas": 90000,
+                            "buracos": [("2025-02-28", "2025-04-01", 745.0)]}}
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        alvo = testar.gerar_html(tabela, pd.DataFrame(), Path(d) / "r.html",
+                                 cobertura=cobertura)
+        t = alvo.read_text(encoding="utf-8")
+    assert "2025-02-03" in t and "2025-04-30" in t
+    assert "745" in t or "31 dias" in t
+    assert "buraco" in t.lower()

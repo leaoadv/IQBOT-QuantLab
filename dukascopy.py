@@ -57,6 +57,36 @@ def decodificar(conteudo: bytes, dia: dt.date, par: str) -> pd.DataFrame:
     return df[df["volume"] > 0]  # minutos sem negócio (fim de semana/feriado) saem
 
 
+def marca_de(destino: Path) -> Path:
+    """Arquivo que marca um mês gravado com dias faltando."""
+    return destino.with_name(destino.name.replace(".csv.gz", ".incompleto"))
+
+
+def marcar_incompleto(destino: Path, dias_faltando: int) -> None:
+    marca_de(destino).write_text(f"{dias_faltando} dias faltando\n", encoding="utf-8")
+
+
+def ja_completo(destino: Path, mes_passado: bool) -> bool:
+    """Se o mês já está em disco E fechado E sem dias faltando, não precisa baixar de novo."""
+    return destino.exists() and mes_passado and not marca_de(destino).exists()
+
+
+def buracos(df: pd.DataFrame, minimo_horas: float = 72.0) -> list[tuple]:
+    """Trechos SEM velas maiores que `minimo_horas`, isto é, buracos que não são apenas
+    um fim de semana (sexta à noite a domingo à noite dá ~62 h).
+
+    Serve para o relatório não chamar de "2 anos" uma série à qual faltam meses: um mês
+    ausente no meio muda quais níveis existiam e em que regime as operações caíram.
+    """
+    if len(df) < 2:
+        return []
+    t = pd.DatetimeIndex(df.index)
+    d = t[1:] - t[:-1]
+    limite = pd.Timedelta(hours=minimo_horas)
+    return [(t[i], t[i + 1], float(d[i] / pd.Timedelta(hours=1)))
+            for i in range(len(d)) if d[i] > limite]
+
+
 def baixar_dia(sessao, par: str, dia: dt.date, tentativas: int = 4) -> pd.DataFrame:
     url = URL.format(par=par.upper(), a=dia.year, m=dia.month - 1, d=dia.day)
     espera = 2.0
@@ -83,7 +113,7 @@ def baixar_mes(par: str, ano: int, mes: int, threads: int = 6) -> Path | None:
     destino = PASTA / par.upper() / f"{ano:04d}-{mes:02d}.csv.gz"
     hoje = dt.datetime.now(dt.timezone.utc).date()
     mes_completo = (ano, mes) < (hoje.year, hoje.month)
-    if destino.exists() and mes_completo:
+    if ja_completo(destino, mes_completo):
         return destino
     inicio = dt.date(ano, mes, 1)
     fim = (inicio + dt.timedelta(days=32)).replace(day=1)
@@ -93,8 +123,23 @@ def baixar_mes(par: str, ano: int, mes: int, threads: int = 6) -> Path | None:
         return None
     sessao = requests.Session()
     sessao.headers["User-Agent"] = "Mozilla/5.0 (pesquisa pessoal)"
+    # Um dia que falha NÃO derruba o mês: a Dukascopy derruba conexões quando recebe
+    # muitas requisições (ConnectionReset), e perder 20 dias bons por causa de 1 ruim
+    # obriga a baixar tudo de novo — o que piora exatamente o problema que causou a falha.
+    falhas: list[tuple] = []
+
+    def _dia(d):
+        try:
+            return baixar_dia(sessao, par, d)
+        except Exception as e:  # noqa: BLE001
+            falhas.append((d, f"{type(e).__name__}"))
+            return pd.DataFrame()
+
     with ThreadPoolExecutor(threads) as ex:
-        partes = list(ex.map(lambda d: baixar_dia(sessao, par, d), dias))
+        partes = list(ex.map(_dia, dias))
+    if falhas:
+        print(f"  {par} {ano:04d}-{mes:02d}: {len(falhas)} de {len(dias)} dias falharam "
+              f"({falhas[0][1]}); o mês fica incompleto. Rode de novo mais tarde para completar.")
     partes = [p for p in partes if len(p)]
     if not partes:
         return None
@@ -102,6 +147,10 @@ def baixar_mes(par: str, ano: int, mes: int, threads: int = 6) -> Path | None:
     df = df[~df.index.duplicated()]
     destino.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(destino, index_label="time", compression="gzip")
+    if falhas:                                     # só depois de o arquivo existir
+        marcar_incompleto(destino, len(falhas))
+    elif marca_de(destino).exists():
+        marca_de(destino).unlink()                 # veio inteiro agora
     return destino
 
 

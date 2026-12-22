@@ -207,8 +207,28 @@ def _avisos_do_config() -> list[str]:
     return avisos
 
 
+def _cobertura_html(cobertura: dict) -> str:
+    """O período REAL de cada par e os buracos. Sem isto, '2 anos' pode ser 11 meses
+    picotados, e o número de operações daria a impressão de uma amostra que não existe."""
+    if not cobertura:
+        return ""
+    linhas = []
+    for par, c in cobertura.items():
+        bur = c.get("buracos") or []
+        if bur:
+            txt = "; ".join(f"de {str(a)[:10]} a {str(b)[:10]} ({h / 24:.0f} dias)"
+                            for a, b, h in bur)
+            falta = f"<b>{len(bur)} buraco(s)</b>: {txt}"
+        else:
+            falta = "sem buracos acima de um fim de semana"
+        linhas.append(f"<li><b>{par}</b>: de {c['de']} a {c['ate']} "
+                      f"({c['velas']:,} velas) — {falta}</li>".replace(",", "."))
+    return ('<div class="aviso"><h2>O que foi realmente medido</h2><ul>'
+            + "".join(linhas) + "</ul></div>")
+
+
 def gerar_html(tabela: pd.DataFrame, por_hora: pd.DataFrame, saida: Path,
-               alinhamento: str = "não medido") -> Path:
+               alinhamento: str = "não medido", cobertura: dict | None = None) -> Path:
     bonita = tabela.copy()
     for c in ("ic_wilson_baixo", "ic_wilson_alto", "ic_dia_baixo", "ic_dia_alto"):
         if c in bonita.columns:
@@ -218,6 +238,7 @@ def gerar_html(tabela: pd.DataFrame, por_hora: pd.DataFrame, saida: Path,
     for c in ("resultado", "resultado_unidades", "drawdown"):
         bonita[c] = bonita[c].map(lambda v: "—" if pd.isna(v) else f"{float(v):.2f}")
     bonita["leitura"] = tabela.apply(_texto_veredito, axis=1)
+    cobertura_html = _cobertura_html(cobertura or {})
     avisos = _avisos_do_config()
     avisos_html = ("<div class=\"aviso\"><h2>O seu robô hoje</h2><ul>"
                    + "".join(f"<li>{a}</li>" for a in avisos) + "</ul></div>") if avisos else ""
@@ -248,6 +269,7 @@ def gerar_html(tabela: pd.DataFrame, por_hora: pd.DataFrame, saida: Path,
  permitidas. “sim” é o teste que você pediu; <strong>“nao” é o que o robô faz ao vivo</strong>,
  porque ele trava o ativo até a opção expirar.</p>
 </div>
+{cobertura_html}
 {avisos_html}
 <h2>Por estratégia, par e braço de gestão</h2>
 {bonita.to_html(index=False, escape=False)}
@@ -281,6 +303,7 @@ def main() -> None:
     a = ap.parse_args()
 
     dados: dict[str, pd.DataFrame] = {}
+    cobertura: dict[str, dict] = {}
     for par in a.pares:
         try:
             df = dukascopy.carregar(par, a.inicio, a.fim)
@@ -288,8 +311,14 @@ def main() -> None:
             print(f"[{par}] sem velas em disco ({e}).")
             print(f"  Baixe antes:  venv\\Scripts\\python.exe dukascopy.py --pares {par} --inicio {a.inicio}")
             continue
-        print(f"[{par}] {len(df)} velas de {df.index[0]} a {df.index[-1]}")
+        bur = dukascopy.buracos(df)
+        print(f"[{par}] {len(df)} velas de {df.index[0]:%Y-%m-%d} a {df.index[-1]:%Y-%m-%d}"
+              + (f" | {len(bur)} buraco(s)" if bur else ""))
+        for a, b, h in bur:
+            print(f"    buraco de {a:%Y-%m-%d} a {b:%Y-%m-%d} ({h / 24:.0f} dias)")
         dados[par] = df
+        cobertura[par] = {"de": f"{df.index[0]:%Y-%m-%d}", "ate": f"{df.index[-1]:%Y-%m-%d}",
+                          "velas": len(df), "buracos": bur}
     linhas, horas = ([], [])
     if dados:
         print("simulando...")
@@ -304,7 +333,8 @@ def main() -> None:
     por_hora = montar_tabela(horas) if horas else pd.DataFrame()
     base_saida = Path(a.saida)
     tabela.to_csv(base_saida.with_suffix(".csv"), index=False, encoding="utf-8")
-    alvo = gerar_html(tabela, por_hora, base_saida.with_suffix(".html"), a.alinhamento)
+    alvo = gerar_html(tabela, por_hora, base_saida.with_suffix(".html"), a.alinhamento,
+                      cobertura)
     print(f"\nRelatório: {alvo.resolve()}")
     print(f"CSV:       {base_saida.with_suffix('.csv').resolve()}")
 
