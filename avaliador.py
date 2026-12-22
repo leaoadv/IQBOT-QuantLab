@@ -130,8 +130,10 @@ def testar_par(df: pd.DataFrame, ativo: str, janela_dias: int) -> list[dict]:
         if not e.validavel:
             continue
         if st.FAMILIAS[e.familia].precisa_sr:
+            pe = e.params_completos()
             if feats_sr is None:
-                feats_sr = st.features_sup_res(df)
+                feats_sr = st.features_sup_res(df, n_pivo=int(pe.get("n_pivo", 2)),
+                                               tol_atr=float(pe.get("tol_atr", 0.25)))
             f_e = feats_sr
         else:
             f_e = feats

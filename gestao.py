@@ -9,19 +9,42 @@ saia da mesma simulação:
 """
 from __future__ import annotations
 
+import heapq
+
 import pandas as pd
+
+# wilson e breakeven vivem em stats.py: duas versões com o mesmo nome e contratos
+# diferentes seriam uma armadilha.
+from stats import breakeven, wilson  # noqa: F401  (reexportado de propósito)
 
 
 def aplicar_gestao(trades: pd.DataFrame, payout: float, base: float = 3.0,
                    fator: float = 2.2, max_gales: int = 0,
                    max_entrada: float | None = None) -> pd.DataFrame:
-    """Devolve cópia dos trades, em ordem de entrada, com nivel_gale/valor/lucro/acumulado."""
+    """Devolve cópia dos trades, em ordem de entrada, com nivel_gale/valor/lucro/acumulado.
+
+    O nível do gale só muda quando o resultado CHEGA (coluna `saida_hora`), como ao vivo:
+    `risk.registrar_resultado` roda na liquidação, e `risk.valor_entrada` lê o nível na
+    entrada. Com entradas sobrepostas, duas perdas abertas ao mesmo tempo NÃO viram
+    escada — a segunda saiu antes de a primeira ser liquidada.
+    """
     r = trades.sort_values("entrada_hora").copy() if len(trades) else trades.copy()
     niveis: list[int] = []
     valores: list[float] = []
     lucros: list[float] = []
     nivel = 0
-    for win, empate in zip(r.get("win", []), r.get("empate", [])):
+    entradas = list(r["entrada_hora"]) if len(r) else []
+    saidas = list(r["saida_hora"]) if (len(r) and "saida_hora" in r.columns) else entradas
+    pendentes: list[tuple] = []          # (saida_hora, win, empate) ainda não liquidados
+    for i, (win, empate) in enumerate(zip(r.get("win", []), r.get("empate", []))):
+        while pendentes and pendentes[0][0] <= entradas[i]:
+            _, w, e = heapq.heappop(pendentes)
+            if e:
+                pass                                  # empate devolve a entrada: nível intacto
+            elif w:
+                nivel = 0
+            else:
+                nivel = nivel + 1 if nivel < int(max_gales) else 0
         valor = base * fator ** nivel
         if max_entrada is not None:
             valor = min(valor, float(max_entrada))
@@ -29,31 +52,17 @@ def aplicar_gestao(trades: pd.DataFrame, payout: float, base: float = 3.0,
         niveis.append(nivel)
         valores.append(valor)
         if empate:
-            lucros.append(0.0)                      # empate devolve a entrada: nível intacto
+            lucros.append(0.0)
         elif win:
             lucros.append(round(valor * payout, 10))
-            nivel = 0
         else:
             lucros.append(-valor)
-            nivel = nivel + 1 if nivel < int(max_gales) else 0
+        heapq.heappush(pendentes, (saidas[i], int(win), int(empate)))
     r["nivel_gale"] = niveis
     r["valor"] = valores
     r["lucro"] = lucros
     r["acumulado"] = r["lucro"].cumsum() if len(r) else []
     return r
-
-
-def wilson(acertos: int, n: int, z: float = 1.96) -> tuple[float, float]:
-    """Intervalo de confiança de Wilson para uma proporção (mais honesto que o normal
-    em amostras pequenas e perto de 0 ou 1)."""
-    if n <= 0:
-        raise ValueError("n deve ser maior que zero")
-    p = acertos / n
-    z2 = z * z
-    denom = 1 + z2 / n
-    centro = p + z2 / (2 * n)
-    raiz = (p * (1 - p) / n + z2 / (4 * n * n)) ** 0.5
-    return ((centro - z * raiz) / denom, (centro + z * raiz) / denom)
 
 
 def _pior_sequencia(trades: pd.DataFrame) -> int:
@@ -90,13 +99,13 @@ def metricas(trades: pd.DataFrame, payout: float, base: float = 3.0) -> dict:
     n_validas = n - n_empates
     validas = trades[trades["empate"] == 0] if n else trades
     acertos = int(validas["win"].sum()) if n_validas else 0
-    breakeven = 1.0 / (1.0 + float(payout))
+    be = breakeven(float(payout))
     if n_validas > 0:
         acerto = acertos / n_validas
         ic_baixo, ic_alto = wilson(acertos, n_validas)
-        if ic_alto < breakeven:
+        if ic_alto < be:
             veredito = "abaixo"
-        elif ic_baixo > breakeven:
+        elif ic_baixo > be:
             veredito = "acima"
         else:
             veredito = "indefinido"
@@ -112,7 +121,7 @@ def metricas(trades: pd.DataFrame, payout: float, base: float = 3.0) -> dict:
         "acerto": acerto,
         "ic_baixo": ic_baixo,
         "ic_alto": ic_alto,
-        "breakeven": breakeven,
+        "breakeven": be,
         "veredito": veredito,
         "resultado": resultado,
         "resultado_unidades": resultado / float(base) if base else 0.0,

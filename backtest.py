@@ -53,21 +53,22 @@ def simular(df: pd.DataFrame, sinais: np.ndarray, exp: int,
     win = (mov == d) & ~empate
     tempo = df.index[cand + 1]
     return pd.DataFrame({
-        "t": cand, "entrada_hora": tempo, "dir": d, "entrada": ent, "saida": sai,
+        "t": cand, "entrada_hora": tempo, "saida_hora": df.index[cand + exp],
+        "dir": d, "entrada": ent, "saida": sai,
         "win": win.astype(int), "empate": empate.astype(int),
         "dia": tempo.normalize(),
     })
 
 
 def _vazio() -> pd.DataFrame:
-    return pd.DataFrame(columns=["t", "entrada_hora", "dir", "entrada", "saida",
+    return pd.DataFrame(columns=["t", "entrada_hora", "saida_hora", "dir", "entrada", "saida",
                                  "win", "empate", "dia"])
 
 
 def rodar(df: pd.DataFrame, familia: str, params: dict, usd_index=None,
           exposicao: int = 0, feats: pd.DataFrame | None = None) -> pd.DataFrame:
     if feats is None:
-        feats = st.calcular_features(df, familia, usd_index, exposicao)
+        feats = st.calcular_features(df, familia, usd_index, exposicao, params)
     s = st.gerar_sinais(feats, familia, params)
     return simular(df, s, int(params.get("exp", 1)))
 

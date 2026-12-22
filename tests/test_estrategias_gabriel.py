@@ -162,3 +162,47 @@ def test_avaliador_avalia_a_sup_res_sem_quebrar():
     import sintetico
     linhas = avaliador.testar_par(sintetico.gerar(8, seed=5), "EURUSD-op", janela_dias=30)
     assert "sup_res_m5" in {l["chave"] for l in linhas}
+
+
+def test_sup_res_janela_do_bot_reproduz_a_serie_inteira():
+    """O bot ao vivo só tem as últimas `candles_historico` velas. Se os níveis
+    dependerem de quanto histórico veio junto, o backtest mede uma estratégia que o
+    bot não executa. Regressão: toques acumulavam desde o início da série."""
+    import sintetico
+    df = sintetico.gerar(20, seed=11)
+    n = st.velas_sup_res()
+    assert n < len(df), "a série do teste precisa ser maior que a janela"
+    par = {"exp": 5, "n_pivo": 2, "min_toques": 2, "tol_atr": 0.25, "pavio": 0.6}
+    cheio = st.gerar_sinais(st.calcular_features(df, "sup_res"), "sup_res", par)
+    jan = df.tail(n)
+    janela = st.gerar_sinais(st.calcular_features(jan, "sup_res"), "sup_res", par)
+    assert janela[-1] == cheio[-1]
+    f_c = st.calcular_features(df, "sup_res").tail(200)
+    f_j = st.calcular_features(jan, "sup_res").tail(200)
+    for col in ("res", "sup", "toques_res", "toques_sup"):
+        pd.testing.assert_series_equal(f_c[col], f_j[col], check_freq=False)
+
+
+def test_sup_res_respeita_os_parametros_pedidos():
+    """n_pivo e tol_atr vêm do catálogo. Se calcular_features os ignorasse, o relatório
+    diria ter testado uma parametrização que nunca testou."""
+    import sintetico
+    df = sintetico.gerar(8, seed=7)
+    frouxo = {"exp": 5, "n_pivo": 2, "min_toques": 2, "tol_atr": 0.25, "pavio": 0.6}
+    rigido = {**frouxo, "n_pivo": 6, "tol_atr": 1.5}
+    a = st.gerar_sinais(st.calcular_features(df, "sup_res", params=frouxo), "sup_res", frouxo)
+    b = st.gerar_sinais(st.calcular_features(df, "sup_res", params=rigido), "sup_res", rigido)
+    assert (a != 0).sum() != (b != 0).sum(), "os parâmetros não chegaram às features"
+
+
+def test_sup_res_nao_opera_ao_vivo_com_historico_curto():
+    """O bot carrega `candles_historico` velas (1500 por padrão), menos do que os níveis
+    do M15 precisam. Com histórico curto a decisão é NÃO OPERAR: operar uma versão
+    degradada do que foi medido no backtest é pior do que não operar."""
+    import sintetico
+    df = sintetico.gerar(20, seed=11)
+    par = {"exp": 5, "n_pivo": 2, "min_toques": 2, "tol_atr": 0.25, "pavio": 0.6}
+    cheio = st.gerar_sinais(st.calcular_features(df, "sup_res", params=par), "sup_res", par)
+    t = int(np.flatnonzero(cheio != 0)[-1])          # uma vela em que a série inteira opera
+    assert st.decidir_agora(df.iloc[:t + 1], "sup_res", par) != 0
+    assert st.decidir_agora(df.iloc[:t + 1].tail(1500), "sup_res", par) == 0

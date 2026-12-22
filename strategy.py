@@ -164,23 +164,39 @@ def _sig_bollinger(f, p):
     return np.where(gat, p["lado"] * np.sign(bz), 0)
 
 
+DIAS_MEMORIA_SR = 5          # por quanto tempo um toque ainda conta para o nível
+
+
+def velas_sup_res(dias_memoria: int = DIAS_MEMORIA_SR, n_pivo: int = 2) -> int:
+    """Quantas velas de 1 min a família sup_res precisa RECEBER para que os níveis sejam
+    os mesmos do backtest: a janela de memória mais o aquecimento do ATR(14) do M15.
+
+    O bot ao vivo carrega `estrategia.candles_historico` velas. Se esse número for menor
+    que isto, ele opera com níveis mais fracos do que os medidos no backtest."""
+    return dias_memoria * 1440 + (14 + n_pivo + 1) * 15
+
+
 def _juntar_pivo(clusters: list[list], preco: float, largura: float, barra: int) -> None:
     """Soma o pivô ao cluster mais próximo dentro da largura, ou abre um cluster novo.
-    Cada cluster é [preço (mediana corrente), toques, última barra que tocou]."""
+
+    Cada cluster é [preços dos toques, barras dos toques]: guardados um a um, e não como
+    um contador, para que um toque velho possa sair da CONTA. Se só o cluster inteiro
+    envelhecesse, o número de toques dependeria de quanto histórico veio junto, e o bot
+    — que carrega uma janela curta — veria níveis diferentes dos do backtest."""
     melhor, dist = None, largura
     for c in clusters:
-        d = abs(c[0] - preco)
+        d = abs(float(np.median(c[0])) - preco)
         if d <= dist:
             melhor, dist = c, d
     if melhor is None:
-        clusters.append([preco, 1, barra])
+        clusters.append([[preco], [barra]])
     else:
-        melhor[0] = (melhor[0] * melhor[1] + preco) / (melhor[1] + 1)
-        melhor[1] += 1
-        melhor[2] = barra
+        melhor[0].append(preco)
+        melhor[1].append(barra)
 
 
-def niveis_sr(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25) -> pd.DataFrame:
+def niveis_sr(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25,
+              dias_memoria: int = DIAS_MEMORIA_SR) -> pd.DataFrame:
     """Níveis de suporte e resistência do M15, de forma CAUSAL.
 
     Um topo é uma barra M15 cujo high supera ESTRITAMENTE as n_pivo barras de cada
@@ -229,17 +245,22 @@ def niveis_sr(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25) -> pd.Da
                 _juntar_pivo(cl_r, h[j], 2 * tol[t], t)
             if fundo[j]:
                 _juntar_pivo(cl_s, l[j], 2 * tol[t], t)
-        velho = tempos[t] - pd.Timedelta(days=5)
-        cl_r[:] = [c for c in cl_r if tempos[c[2]] >= velho]
-        cl_s[:] = [c for c in cl_s if tempos[c[2]] >= velho]
-        acima = [c for c in cl_r if c[1] >= 2 and c[0] > fech[t]]
-        abaixo = [c for c in cl_s if c[1] >= 2 and c[0] < fech[t]]
+        corte = tempos[t] - pd.Timedelta(days=dias_memoria)
+        for cl in (cl_r, cl_s):
+            for c in cl:
+                while c[1] and tempos[c[1][0]] < corte:   # toques em ordem: sai o mais velho
+                    c[0].pop(0)
+                    c[1].pop(0)
+            cl[:] = [c for c in cl if c[1]]               # cluster sem toque vivo some
+        # o nível é a MEDIANA dos toques vivos: um toque fora da linha não arrasta o nível
+        acima = [(float(np.median(c[0])), len(c[1])) for c in cl_r]
+        acima = [x for x in acima if x[1] >= 2 and x[0] > fech[t]]
+        abaixo = [(float(np.median(c[0])), len(c[1])) for c in cl_s]
+        abaixo = [x for x in abaixo if x[1] >= 2 and x[0] < fech[t]]
         if acima:
-            melhor = min(acima, key=lambda c: c[0] - fech[t])
-            res_a[t], tr_a[t] = melhor[0], melhor[1]
+            res_a[t], tr_a[t] = min(acima, key=lambda x: x[0] - fech[t])
         if abaixo:
-            melhor = min(abaixo, key=lambda c: fech[t] - c[0])
-            sup_a[t], ts_a[t] = melhor[0], melhor[1]
+            sup_a[t], ts_a[t] = min(abaixo, key=lambda x: fech[t] - x[0])
     saida = pd.DataFrame({"res": res_a, "sup": sup_a, "toques_res": tr_a,
                           "toques_sup": ts_a, "tol": tol}, index=tempos)
     # A barra rotulada T só é conhecida a partir de T+15min: o deslocamento impede
@@ -342,6 +363,7 @@ class Familia:
     grade: dict = field(default_factory=dict)  # parâmetros (sem 'lado' e 'exp')
     precisa_dxy: bool = False
     precisa_sr: bool = False                   # usa os níveis do M15 (features_sup_res)
+    velas_minimas: int = 300                   # velas de 1 min que a decisão AO VIVO exige
 
     def combinacoes(self):
         chaves = list(self.grade)
@@ -368,7 +390,7 @@ FAMILIAS: dict[str, Familia] = {
     "rsi_boll": Familia("rsi_boll", "Reversão: fecha fora da Bollinger com RSI 14 em extremo (30/70)",
                         _sig_rsi_boll, {}),
     "sup_res": Familia("sup_res", "Suporte/resistência do M15: rejeição com pavio longo no nível",
-                       _sig_sup_res, {}, precisa_sr=True),
+                       _sig_sup_res, {}, precisa_sr=True, velas_minimas=velas_sup_res()),
     "humor": Familia("humor", "Contra a multidão: opera contra a maioria dos traders (humor da IQ) — só ao vivo",
                      _sig_humor, {"limite": [0.6, 0.7, 0.8]}),
     "confluencia": Familia("confluencia", "Confluência: n ou mais sinais de reversão concordando (RSI, Bollinger, "
@@ -380,13 +402,18 @@ FAMILIAS: dict[str, Familia] = {
 
 
 def calcular_features(df: pd.DataFrame, familia: str, usd_index: pd.Series | None = None,
-                      exposicao: int = 0) -> pd.DataFrame:
+                      exposicao: int = 0, params: dict | None = None) -> pd.DataFrame:
+    """`params` são os da estratégia: as famílias cujas FEATURES dependem de parâmetro
+    (hoje só sup_res, com n_pivo e tol_atr) precisam deles aqui, senão o catálogo
+    anunciaria uma parametrização que nunca foi calculada."""
     if FAMILIAS[familia].precisa_dxy:
         if usd_index is None:
             raise ValueError("família dxy precisa do índice do dólar")
         return features_dxy(df, usd_index, exposicao)
     if FAMILIAS[familia].precisa_sr:
-        return features_sup_res(df)
+        p = params or {}
+        return features_sup_res(df, n_pivo=int(p.get("n_pivo", 2)),
+                                tol_atr=float(p.get("tol_atr", 0.25)))
     return features_base(df)
 
 
@@ -398,10 +425,16 @@ def gerar_sinais(feats: pd.DataFrame, familia: str, params: dict) -> np.ndarray:
 
 def decidir_agora(df_fechados: pd.DataFrame, familia: str, params: dict,
                   usd_index: pd.Series | None = None, exposicao: int = 0) -> int:
-    """Usada AO VIVO: decisão para a vela que vai abrir agora (+1/-1/0)."""
-    if len(df_fechados) < 300:
+    """Usada AO VIVO: decisão para a vela que vai abrir agora (+1/-1/0).
+
+    Com menos velas do que a família exige, a resposta é 0: operar com um histórico
+    curto demais produziria sinais diferentes dos medidos no backtest (os níveis do M15
+    precisam de dias), e operar uma versão degradada do que foi validado é pior do que
+    não operar. Suba `estrategia.candles_historico` para habilitar essas famílias.
+    """
+    if len(df_fechados) < FAMILIAS[familia].velas_minimas:
         return 0
-    f = calcular_features(df_fechados, familia, usd_index, exposicao)
+    f = calcular_features(df_fechados, familia, usd_index, exposicao, params)
     s = gerar_sinais(f.iloc[-1:], familia, params)
     exp = int(params.get("exp", 1))
     if exp >= 15:

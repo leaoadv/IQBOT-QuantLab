@@ -6,17 +6,18 @@ import pytest
 import gestao
 
 
-def _trades(wins, empates=None, minutos=None) -> pd.DataFrame:
+def _trades(wins, empates=None, minutos=None, exp=5) -> pd.DataFrame:
     """Trades no formato de backtest.simular.
 
     wins: 1 = ganhou, 0 = perdeu, None = empate (use empates para marcar).
-    minutos: posição de cada operação no tempo (padrão: minutos consecutivos).
+    minutos: posição de cada operação no tempo. O padrão espaça por `exp`, para que cada
+    resultado já tenha CHEGADO quando a próxima entra (é o caso em que o gale escala).
     """
     n = len(wins)
     if empates is None:
         empates = [0] * n
     if minutos is None:
-        minutos = list(range(n))
+        minutos = [i * exp for i in range(n)]
     inicio = pd.Timestamp("2026-10-06 10:00", tz="UTC")
     hora = [inicio + pd.Timedelta(minutes=m) for m in minutos]
     return pd.DataFrame({
@@ -27,6 +28,7 @@ def _trades(wins, empates=None, minutos=None) -> pd.DataFrame:
         "saida": [1.1] * n,
         "win": [0 if w is None else int(w) for w in wins],
         "empate": [int(e) for e in empates],
+        "saida_hora": pd.DatetimeIndex(hora) + pd.Timedelta(minutes=exp - 1),
         "dia": pd.DatetimeIndex(hora).normalize(),
     })
 
@@ -104,9 +106,21 @@ def test_todas_empatadas():
 def test_gale_compartilhado_difere_do_separado():
     # Duas "estratégias" com perdas intercaladas: separado, cada uma começa no nível 0;
     # compartilhado, a perda de uma eleva o valor da entrada seguinte da outra.
-    a = _trades([0, 0], minutos=[0, 2])
-    b = _trades([0, 0], minutos=[1, 3])
+    # Espaçadas por 5 min (a expiração), para que cada resultado chegue antes da próxima
+    # entrada — é a única forma de a escada acontecer de verdade.
+    a = _trades([0, 0], minutos=[0, 10])
+    b = _trades([0, 0], minutos=[5, 15])
     sep = [gestao.aplicar_gestao(t, 0.8, max_gales=2) for t in (a, b)]
     juntos = gestao.aplicar_gestao(pd.concat([a, b]), 0.8, max_gales=2)
     assert [v for d in sep for v in d["valor"]] == pytest.approx([3.0, 6.6, 3.0, 6.6])
     assert juntos["valor"].tolist() == pytest.approx([3.0, 6.6, 14.52, 3.0])
+
+
+def test_gale_nao_escala_antes_de_o_resultado_chegar():
+    """Ao vivo o nível do gale só sobe quando o resultado CHEGA (risk.registrar_resultado
+    roda na liquidação). Três entradas abertas ao mesmo tempo saem todas no valor base:
+    quando a segunda entra, a primeira ainda nem venceu."""
+    t = _trades([0, 0, 0], minutos=[0, 1, 2], exp=5)
+    r = gestao.aplicar_gestao(t, payout=0.8, base=3.0, fator=2.2, max_gales=2)
+    assert list(r["nivel_gale"]) == [0, 0, 0]
+    assert list(r["valor"]) == [3.0, 3.0, 3.0]

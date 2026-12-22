@@ -43,7 +43,14 @@ def test_dxy_sem_futuro():
                  "tol_atr": 0.25, "pavio": 0.6}),
 ])
 def test_decisao_ao_vivo_igual_backtest(df, familia, params):
-    f = st.calcular_features(df, familia)
+    # começa onde a família já tem o histórico que ela própria exige: antes disso a
+    # decisão ao vivo é 0 de propósito (ver decidir_agora), e comparar não diria nada
+    ini = max(1500, st.FAMILIAS[familia].velas_minimas)
+    if ini + 200 >= len(df):                       # sup_res precisa de dias, não de horas
+        df = sintetico.gerar(12, seed=9)
+    f = st.calcular_features(df, familia, params=params)
     s = st.gerar_sinais(f, familia, params)
-    for t in range(1500, 1700):
+    passo = 1 if st.FAMILIAS[familia].velas_minimas <= 300 else 5   # sup_res é cara
+    assert ini + 200 < len(df), "série do teste curta para esta família"
+    for t in range(ini, ini + 200, passo):
         assert st.decidir_agora(df.iloc[: t + 1], familia, params) == s[t]
