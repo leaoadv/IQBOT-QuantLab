@@ -68,6 +68,14 @@ CATALOGO: list[Estrategia] = [
     Estrategia("confluencia_4_m5", "Confluência 4+ sinais (M5)", "confluencia", {"n": 4, "exp": 5},
                mercados=("op",),
                descricao="Igual, com 4 ou mais sinais: mais entradas, um pouco menos de acerto (52,7%)."),
+    # --- As três estratégias escolhidas pelo Gabriel (NÃO VALIDADAS: em teste) ---
+    Estrategia("ema_cross_m5", "Médias 9/21 (exp 5 min)", "ema_cross", {"exp": 5},
+               mercados=("op",),
+               descricao="Cruzamento da EMA 9 com a EMA 21; expiração 5 min. NÃO VALIDADA."),
+    Estrategia("ema_cross_m15", "Médias 9/21 (exp 15 min)", "ema_cross", {"exp": 15},
+               mercados=("op",),
+               descricao="Mesmo cruzamento, expiração 15 min (só entra em vela múltipla de 15). "
+                         "NÃO VALIDADA."),
     Estrategia("humor_70", "Contra a multidão (humor 70%)", "humor", {"limite": 0.70, "exp": 1},
                mercados=("otc",), validavel=False,
                descricao="70% ou mais dos traders de um lado → entra do outro, expiração 1 min. "

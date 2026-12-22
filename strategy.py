@@ -43,6 +43,10 @@ def features_base(df: pd.DataFrame) -> pd.DataFrame:
     a_longo = ind.true_range(df).ewm(span=1440, adjust=False, min_periods=200).mean()
     f["vol_ratio"] = a14 / a_longo
     _, _, _, f["boll_z"] = ind.bollinger(c, 20, 2.0)
+    # médias exponenciais 9/21 e o cruzamento (estratégia "tendência com médias")
+    _ema_dif = ind.ema(c, 9) - ind.ema(c, 21)
+    f["ema_dif"] = _ema_dif
+    f["ema_dif_ant"] = _ema_dif.shift(1)
     cor = np.sign(df["close"] - df["open"])
     # tamanho da sequência atual de velas da mesma cor (com sinal)
     grupo = (cor != cor.shift(1)).cumsum()
@@ -141,6 +145,14 @@ def _sig_bollinger(f, p):
     return np.where(gat, p["lado"] * np.sign(bz), 0)
 
 
+def _sig_ema_cross(f, p):
+    """Cruzamento das médias 9/21: CALL quando a rápida cruza para cima, PUT para baixo."""
+    d = f["ema_dif"].to_numpy()
+    a = f["ema_dif_ant"].to_numpy()
+    # NaN em qualquer comparação dá False, então o aquecimento das médias não sinaliza
+    return np.where((d > 0) & (a <= 0), 1, np.where((d < 0) & (a >= 0), -1, 0))
+
+
 def _sig_seq(f, p):
     s = f["seq"].to_numpy()
     gat = np.abs(s) >= p["n"]
@@ -222,6 +234,8 @@ FAMILIAS: dict[str, Familia] = {
                          _sig_bollinger, {"k": [2.0, 2.5, 3.0]}),
     "sequencia": Familia("sequencia", "N velas da mesma cor seguidas",
                          _sig_seq, {"n": [3, 4, 5, 6]}),
+    "ema_cross": Familia("ema_cross", "Cruzamento das médias exponenciais 9/21 (tendência)",
+                         _sig_ema_cross, {}),
     "humor": Familia("humor", "Contra a multidão: opera contra a maioria dos traders (humor da IQ) — só ao vivo",
                      _sig_humor, {"limite": [0.6, 0.7, 0.8]}),
     "confluencia": Familia("confluencia", "Confluência: n ou mais sinais de reversão concordando (RSI, Bollinger, "

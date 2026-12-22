@@ -37,6 +37,7 @@ def test_dxy_sem_futuro():
     ("regime", {"k": 5, "z": 1.5, "regime": "todas", "lado": 1, "exp": 1}),
     ("sequencia", {"n": 3, "lado": -1, "exp": 1}),
     ("bollinger", {"k": 2.0, "lado": -1, "exp": 5}),
+    ("ema_cross", {"exp": 5, "lado": 1}),
 ])
 def test_decisao_ao_vivo_igual_backtest(df, familia, params):
     f = st.calcular_features(df, familia)
