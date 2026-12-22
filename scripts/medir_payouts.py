@@ -96,11 +96,30 @@ def veredito(p: dict) -> None:
               f"{'LUCRO' if exp_ent > 0 else 'PREJUIZO'}")
 
 
+# payout em que a rsi_boll exp15 (53,0% de acerto) fica neutra: abaixo disso,
+# negativa. E a unica regua que interessa neste script.
+LIMITE = 0.8868
+
+
+def linhas_estabilidade(historico: dict[str, list[float]]) -> list[str]:
+    """Uma linha por par: quantas leituras, min/med/max e quantas abaixo do limite."""
+    linhas = []
+    for par, vals in sorted(historico.items()):
+        if not vals:
+            continue
+        abaixo = sum(1 for v in vals if v < LIMITE)
+        linhas.append(f"  {par}: {len(vals)} leituras | min {min(vals):.0%} | med "
+                      f"{sum(vals)/len(vals):.1%} | max {max(vals):.0%} | "
+                      f"abaixo do limite: {abaixo} ({abaixo/len(vals):.0%})")
+    return linhas
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--amostras", type=int, default=1, help="quantas leituras ao longo do tempo")
     ap.add_argument("--intervalo", type=int, default=300, help="segundos entre leituras")
     ap.add_argument("--saida", default=str(RAIZ / "reports" / "payouts_mercado.csv"))
+    ap.add_argument("--json", default=str(RAIZ / "data" / "payouts_mercado.json"))
     a = ap.parse_args()
 
     c = con.CorretoraIQ()
@@ -112,50 +131,58 @@ def main() -> int:
     novo = not saida.exists()
     ultimo: dict = {}
     historico: dict = {}
+    # Ctrl-C e o jeito PREVISTO de encerrar: o laco pode rodar horas. Entao ele nao
+    # pode levar o relatorio junto -- era o que acontecia, e custou o resumo de 44
+    # leituras em 22/12/2026. O que ja foi colhido vale, e sai impresso.
+    interrompido = False
     with saida.open("a", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         if novo:
             w.writerow(["momento", "ativo", "mercado", "payout", "equilibrio"])
-        for i in range(a.amostras):
-            agora = datetime.now().isoformat(timespec="seconds")
-            try:
-                p = uma_amostra(c)
-            except Exception as e:  # noqa: BLE001
-                print(f"[{agora}] leitura falhou: {e}")
-                time.sleep(a.intervalo)
-                continue
-            for ativo, livros in p.items():
-                for mercado, pay in livros.items():
-                    w.writerow([agora, ativo, mercado, f"{pay:.4f}",
-                                f"{stats.breakeven(pay):.4f}"])
-            fh.flush()
-            ultimo = p
-            meus = nossos_pares(p)
-            # o que decide a rsi_boll exp15: o binary de EURUSD e GBPUSD.
-            # abaixo de 88,68% a estrategia fica negativa, entao a linha marca isso.
-            # So o -op e o objeto do teste. NAO cair no -OTC quando o -op fechar:
-            # a versao antiga fazia isso e imprimia "EURUSD-OTC 85% RUIM", dando a
-            # entender que o ativo medido piorou, quando na verdade ele tinha FECHADO
-            # -- escondendo justamente a noticia. O OTC aparece como contexto, marcado.
-            foco = []
-            for par in ("EURUSD", "GBPUSD"):
-                nome = par + "-op"
-                b = p.get(nome, {}).get("binary")
-                if b:
-                    historico.setdefault(nome, []).append(b)
-                    foco.append(f"{nome} {b:.0%} {'ok ' if b >= 0.8868 else 'RUIM'}")
-                else:
-                    otc = p.get(par + "-OTC", {}).get("binary")
-                    ctx = f" (OTC a {otc:.0%}, outro ativo)" if otc else ""
-                    foco.append(f"{nome} FECHADO{ctx}")
-            print(f"[{agora}] {len(p)} abertos | "
-                  f"{sum(1 for v in p.values() if 'binary' in v)} com binary | "
-                  + " | ".join(foco))
-            if i + 1 < a.amostras:
-                time.sleep(a.intervalo)
+        try:
+            for i in range(a.amostras):
+                agora = datetime.now().isoformat(timespec="seconds")
+                try:
+                    p = uma_amostra(c)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[{agora}] leitura falhou: {e}")
+                    time.sleep(a.intervalo)
+                    continue
+                for ativo, livros in p.items():
+                    for mercado, pay in livros.items():
+                        w.writerow([agora, ativo, mercado, f"{pay:.4f}",
+                                    f"{stats.breakeven(pay):.4f}"])
+                fh.flush()
+                ultimo = p
+                # o que decide a rsi_boll exp15: o binary de EURUSD e GBPUSD.
+                # abaixo de 88,68% a estrategia fica negativa, entao a linha marca isso.
+                # So o -op e o objeto do teste. NAO cair no -OTC quando o -op fechar:
+                # a versao antiga fazia isso e imprimia "EURUSD-OTC 85% RUIM", dando a
+                # entender que o ativo medido piorou, quando na verdade ele tinha FECHADO
+                # -- escondendo justamente a noticia. O OTC aparece como contexto, marcado.
+                foco = []
+                for par in ("EURUSD", "GBPUSD"):
+                    nome = par + "-op"
+                    b = p.get(nome, {}).get("binary")
+                    if b:
+                        historico.setdefault(nome, []).append(b)
+                        foco.append(f"{nome} {b:.0%} {'ok ' if b >= LIMITE else 'RUIM'}")
+                    else:
+                        otc = p.get(par + "-OTC", {}).get("binary")
+                        ctx = f" (OTC a {otc:.0%}, outro ativo)" if otc else ""
+                        foco.append(f"{nome} FECHADO{ctx}")
+                print(f"[{agora}] {len(p)} abertos | "
+                      f"{sum(1 for v in p.values() if 'binary' in v)} com binary | "
+                      + " | ".join(foco))
+                if i + 1 < a.amostras:
+                    time.sleep(a.intervalo)
+        except KeyboardInterrupt:
+            interrompido = True
+            print("\n[parado a mao] fechando com o que ja foi colhido")
 
     if not ultimo:
-        print("nenhuma leitura deu certo")
+        print("nenhuma leitura deu certo" if not interrompido
+              else "nenhuma leitura colhida antes da parada")
         return 1
 
     meus = nossos_pares(ultimo)
@@ -165,14 +192,12 @@ def main() -> int:
 
     if historico:
         print("\n=== estabilidade do binary no periodo (o que decide a rsi_boll) ===")
-        print("limite: abaixo de 88,68% a estrategia fica negativa")
-        for par, vals in sorted(historico.items()):
-            abaixo = sum(1 for v in vals if v < 0.8868)
-            print(f"  {par}: {len(vals)} leituras | min {min(vals):.0%} | med "
-                  f"{sum(vals)/len(vals):.1%} | max {max(vals):.0%} | "
-                  f"abaixo do limite: {abaixo} ({abaixo/len(vals):.0%})")
+        print(f"limite: abaixo de {LIMITE:.2%} a estrategia fica negativa")
+        for linha in linhas_estabilidade(historico):
+            print(linha)
 
-    destino = RAIZ / "data" / "payouts_mercado.json"
+    destino = Path(a.json)
+    destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(json.dumps(ultimo, indent=1, sort_keys=True), encoding="utf-8")
     print(f"\ncsv: {saida}\njson: {destino}")
     return 0
