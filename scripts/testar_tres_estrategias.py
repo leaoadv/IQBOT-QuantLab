@@ -314,8 +314,8 @@ def main() -> None:
         bur = dukascopy.buracos(df)
         print(f"[{par}] {len(df)} velas de {df.index[0]:%Y-%m-%d} a {df.index[-1]:%Y-%m-%d}"
               + (f" | {len(bur)} buraco(s)" if bur else ""))
-        for a, b, h in bur:
-            print(f"    buraco de {a:%Y-%m-%d} a {b:%Y-%m-%d} ({h / 24:.0f} dias)")
+        for ini_b, fim_b, horas_b in bur:        # nomes próprios: `a` são os argumentos
+            print(f"    buraco de {ini_b:%Y-%m-%d} a {fim_b:%Y-%m-%d} ({horas_b / 24:.0f} dias)")
         dados[par] = df
         cobertura[par] = {"de": f"{df.index[0]:%Y-%m-%d}", "ate": f"{df.index[-1]:%Y-%m-%d}",
                           "velas": len(df), "buracos": bur}
