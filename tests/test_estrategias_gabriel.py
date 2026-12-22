@@ -153,3 +153,12 @@ def test_niveis_sr_nao_atravessa_buraco_de_fim_de_semana():
 def test_sup_res_serie_curta_nao_sinaliza():
     f = st.calcular_features(_serie([1.10 + 0.0001 * i for i in range(50)]), "sup_res")
     assert (st.gerar_sinais(f, "sup_res", {"exp": 5}) == 0).all()
+
+
+def test_avaliador_avalia_a_sup_res_sem_quebrar():
+    """O avaliador reaproveita um features_base entre todas as estratégias do catálogo,
+    mas a sup_res precisa das features dela. Regressão: KeyError 'res'."""
+    import avaliador
+    import sintetico
+    linhas = avaliador.testar_par(sintetico.gerar(8, seed=5), "EURUSD-op", janela_dias=30)
+    assert "sup_res_m5" in {l["chave"] for l in linhas}
