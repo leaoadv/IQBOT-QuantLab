@@ -133,17 +133,21 @@ def main() -> int:
             meus = nossos_pares(p)
             # o que decide a rsi_boll exp15: o binary de EURUSD e GBPUSD.
             # abaixo de 88,68% a estrategia fica negativa, entao a linha marca isso.
+            # So o -op e o objeto do teste. NAO cair no -OTC quando o -op fechar:
+            # a versao antiga fazia isso e imprimia "EURUSD-OTC 85% RUIM", dando a
+            # entender que o ativo medido piorou, quando na verdade ele tinha FECHADO
+            # -- escondendo justamente a noticia. O OTC aparece como contexto, marcado.
             foco = []
             for par in ("EURUSD", "GBPUSD"):
-                for suf in ("-op", "-OTC"):
-                    b = p.get(par + suf, {}).get("binary")
-                    if b:
-                        historico.setdefault(par + suf, []).append(b)
-                        marca = "ok " if b >= 0.8868 else "RUIM"
-                        foco.append(f"{par+suf} {b:.0%} {marca}")
-                        break
+                nome = par + "-op"
+                b = p.get(nome, {}).get("binary")
+                if b:
+                    historico.setdefault(nome, []).append(b)
+                    foco.append(f"{nome} {b:.0%} {'ok ' if b >= 0.8868 else 'RUIM'}")
                 else:
-                    foco.append(f"{par} binary fechado")
+                    otc = p.get(par + "-OTC", {}).get("binary")
+                    ctx = f" (OTC a {otc:.0%}, outro ativo)" if otc else ""
+                    foco.append(f"{nome} FECHADO{ctx}")
             print(f"[{agora}] {len(p)} abertos | "
                   f"{sum(1 for v in p.values() if 'binary' in v)} com binary | "
                   + " | ".join(foco))
