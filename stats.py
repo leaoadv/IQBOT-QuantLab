@@ -24,6 +24,42 @@ def expectativa(acerto: float, payout: float) -> float:
     return acerto * (1.0 + payout) - 1.0
 
 
+def operacoes_ate_sequencia(prob: float, k: int) -> float:
+    """Operacoes esperadas ate a PRIMEIRA sequencia de k eventos de probabilidade prob.
+
+    Serve para dimensionar stop de perdas seguidas: com 53% de acerto (prob de
+    perda 0,47), duas perdas seguidas aparecem a cada ~7 operacoes -- nao sao
+    azar, sao rotina, e um stop ali encerra a coleta o tempo todo.
+
+    E[T] = (1 - p^k) / (p^k (1 - p)), a conta classica do tempo de espera de uma
+    sequencia. prob = 0 nunca acontece (infinito); prob = 1 acontece em k.
+    """
+    if not 0 <= prob <= 1:
+        raise ValueError(f"probabilidade fora de [0,1]: {prob}")
+    if k < 1:
+        raise ValueError(f"sequencia tem de ser de pelo menos 1: {k}")
+    if prob == 0:
+        return float("inf")
+    if prob == 1:
+        return float(k)
+    pk = prob ** k
+    return (1 - pk) / (pk * (1 - prob))
+
+
+def desvio_acumulado(acerto: float, payout: float, entrada: float, n: int) -> float:
+    """Desvio-padrao do lucro ACUMULADO em n entradas de valor fixo.
+
+    Cada entrada ganha payout*entrada ou perde entrada. O desvio cresce com a raiz
+    de n e proporcional a entrada: e a regua para saber se um teto de perda cabe
+    no tamanho de amostra pretendido, ou se o bot vai morrer so de variancia."""
+    if n < 0:
+        raise ValueError(f"n negativo: {n}")
+    g, perda = payout * entrada, -entrada
+    mu = acerto * g + (1 - acerto) * perda
+    var = acerto * (g - mu) ** 2 + (1 - acerto) * (perda - mu) ** 2
+    return float(np.sqrt(n * var))
+
+
 def wilson(vitorias: int, n: int, z: float = Z95) -> tuple[float, float]:
     """Intervalo de confiança de Wilson para uma proporção."""
     if n <= 0:
