@@ -15,6 +15,7 @@ import pandas as pd
 
 # wilson e breakeven vivem em stats.py: duas versões com o mesmo nome e contratos
 # diferentes seriam uma armadilha.
+import stats
 from stats import breakeven, wilson  # noqa: F401  (reexportado de propósito)
 
 
@@ -102,7 +103,13 @@ def metricas(trades: pd.DataFrame, payout: float, base: float = 3.0) -> dict:
     be = breakeven(float(payout))
     if n_validas > 0:
         acerto = acertos / n_validas
-        ic_baixo, ic_alto = wilson(acertos, n_validas)
+        # Wilson supõe entradas independentes; com expirações sobrepostas e várias
+        # operações no mesmo dia elas não são. O bootstrap por dia mede a variação entre
+        # dias, mas ignora a de dentro do dia. Nenhum dos dois domina o outro, então o
+        # veredito sai da UNIÃO: errar para o lado cauteloso é o erro barato aqui.
+        w_baixo, w_alto = wilson(acertos, n_validas)
+        d_baixo, d_alto = stats.bootstrap_por_dia(validas[["dia", "win"]])
+        ic_baixo, ic_alto = min(w_baixo, d_baixo), max(w_alto, d_alto)
         if ic_alto < be:
             veredito = "abaixo"
         elif ic_baixo > be:
@@ -111,6 +118,7 @@ def metricas(trades: pd.DataFrame, payout: float, base: float = 3.0) -> dict:
             veredito = "indefinido"
     else:
         acerto = ic_baixo = ic_alto = None
+        w_baixo = w_alto = d_baixo = d_alto = None
         veredito = "indefinido"
     resultado = float(trades["lucro"].sum()) if n else 0.0
     return {
@@ -121,6 +129,10 @@ def metricas(trades: pd.DataFrame, payout: float, base: float = 3.0) -> dict:
         "acerto": acerto,
         "ic_baixo": ic_baixo,
         "ic_alto": ic_alto,
+        "ic_wilson_baixo": w_baixo,
+        "ic_wilson_alto": w_alto,
+        "ic_dia_baixo": d_baixo,
+        "ic_dia_alto": d_alto,
         "breakeven": be,
         "veredito": veredito,
         "resultado": resultado,

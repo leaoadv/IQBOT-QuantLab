@@ -69,7 +69,9 @@ def test_wilson_conhecido():
 
 
 def test_veredito_abaixo_do_breakeven():
-    t = _trades([1] * 500 + [0] * 500)                  # 50% de acerto, amostra grande
+    # intercalado de propósito: 500 vitórias seguidas e depois 500 derrotas seriam uma
+    # mudança de regime, e aí um IC largo (veredito indefinido) é a resposta certa.
+    t = _trades([1, 0] * 500)                           # 50% de acerto, amostra grande
     m = gestao.metricas(gestao.aplicar_gestao(t, 0.8), payout=0.8)
     assert m["breakeven"] == pytest.approx(0.5556, abs=1e-4)
     assert m["acerto"] == pytest.approx(0.5)
@@ -124,3 +126,29 @@ def test_gale_nao_escala_antes_de_o_resultado_chegar():
     r = gestao.aplicar_gestao(t, payout=0.8, base=3.0, fator=2.2, max_gales=2)
     assert list(r["nivel_gale"]) == [0, 0, 0]
     assert list(r["valor"]) == [3.0, 3.0, 3.0]
+
+
+def _trades_em_dias(por_dia: list[list[int]]) -> pd.DataFrame:
+    """Um bloco de resultados por dia, entradas espaçadas por 5 min dentro do dia."""
+    linhas = []
+    for d, wins in enumerate(por_dia):
+        base = pd.Timestamp("2026-10-05 10:00", tz="UTC") + pd.Timedelta(days=d)
+        for i, w in enumerate(wins):
+            h = base + pd.Timedelta(minutes=5 * i)
+            linhas.append({"t": len(linhas), "entrada_hora": h,
+                           "saida_hora": h + pd.Timedelta(minutes=4), "dir": 1,
+                           "entrada": 1.1, "saida": 1.1, "win": int(w), "empate": 0,
+                           "dia": h.normalize()})
+    return pd.DataFrame(linhas)
+
+
+def test_ic_usa_a_uniao_de_wilson_e_bootstrap_por_dia():
+    """Wilson supõe operações independentes; o bootstrap por dia mede a variação ENTRE
+    dias. Nenhum dos dois é sempre o mais largo, então o veredito sai da união: um
+    'acima do equilíbrio' nunca pode vir de um dos dois ter subestimado a incerteza."""
+    t = _trades_em_dias([[1] * 8 + [0] * 2, [1, 0] * 5, [0] * 9 + [1],
+                         [1] * 6 + [0] * 4, [1, 1, 0, 0, 1, 0, 1, 0, 1, 0]])
+    m = gestao.metricas(gestao.aplicar_gestao(t, 0.8), payout=0.8)
+    assert m["ic_baixo"] == min(m["ic_wilson_baixo"], m["ic_dia_baixo"])
+    assert m["ic_alto"] == max(m["ic_wilson_alto"], m["ic_dia_alto"])
+    assert m["ic_baixo"] < m["acerto"] < m["ic_alto"]

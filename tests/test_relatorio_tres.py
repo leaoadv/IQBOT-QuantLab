@@ -36,3 +36,36 @@ def test_gerar_html_avisa_do_ponto_de_equilibrio_e_da_fonte(tmp_path):
     assert "Dukascopy" in texto and "0,3 pip" in texto
     assert "INDEFINIDO" in texto                 # explica o que é veredito indefinido
     assert "sem gale" in texto and "gales" in texto
+
+
+def _dados():
+    df = sintetico.gerar(20, seed=3)
+    return {"EURUSD": df, "GBPUSD": df}
+
+
+def test_contador_unico_de_gale_atravessa_os_pares():
+    """A spec pede o braço em que UMA perda em EURUSD dobra a entrada seguinte em
+    GBPUSD: o contador do robô é um só (risk.gale_atual). Uma linha por payout, não
+    uma por par."""
+    linhas, _ = testar.montar_resultados(_dados(), payouts=[0.8], gales=2)
+    unicos = [l for l in linhas if l["par"] == "TODOS"]
+    assert len(unicos) == 1
+    por_par = [l["n"] for l in linhas if l["par"] == "EURUSD"]
+    assert unicos[0]["n"] > max(por_par)          # juntou os dois pares
+
+
+def test_relatorio_traz_com_e_sem_sobreposicao():
+    """Sem sobreposição é o que o bot faz ao vivo (um ativo por vez); com sobreposição é
+    o que o Gabriel pediu. As duas precisam estar na mesma tabela para comparação."""
+    linhas, _ = testar.montar_resultados(_dados(), payouts=[0.8], gales=2)
+    assert {l["sobreposicao"] for l in linhas} == {"sim", "nao"}
+
+
+def test_braco_com_gale_mostra_o_efeito_da_trava_de_valor():
+    """config.yaml tem entrada 3.00 e max_entrada 3.00: a trava anula o gale. O relatório
+    precisa mostrar os dois casos, senão o braço B descreve um robô que ele não tem."""
+    linhas, _ = testar.montar_resultados(_dados(), payouts=[0.8], gales=2, max_entrada=3.0)
+    travadas = [l for l in linhas if l.get("trava") == "3.00"]
+    assert travadas, "faltou a linha com a trava do config"
+    sem_trava = [l for l in linhas if l["braco"].startswith("ate 2") and l.get("trava") == "nenhuma"]
+    assert sem_trava and travadas[0]["resultado"] != sem_trava[0]["resultado"]

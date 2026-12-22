@@ -231,6 +231,17 @@ def niveis_sr(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25,
     min_depois = rev_l.shift(1).rolling(n_pivo).min().to_numpy()[::-1]
     topo = (h > max_antes) & (h > max_depois)
     fundo = (l < min_antes) & (l < min_depois)
+    # Um fractal só vale com vizinhos CONTÍGUOS no tempo: comparar a última barra antes
+    # de um fim de semana com a primeira depois inventa um topo que o preço não fez —
+    # ele apenas pulou a emenda. Exige as 2*n_pivo diferenças ao redor do centro iguais
+    # a 15 min (a janela termina em j+n_pivo, daí o shift).
+    tempos_np = m15.index.to_numpy()
+    passo15 = np.timedelta64(15, "m")
+    contiguo = np.diff(tempos_np, prepend=tempos_np[:1]) == passo15
+    cont = (pd.Series(contiguo).rolling(2 * n_pivo).min().shift(-n_pivo)
+            .fillna(0).astype(bool).to_numpy())
+    topo &= cont
+    fundo &= cont
     res_a = np.full(nb, np.nan)
     sup_a = np.full(nb, np.nan)
     tr_a = np.zeros(nb)

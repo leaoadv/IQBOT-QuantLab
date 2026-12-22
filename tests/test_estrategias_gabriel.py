@@ -142,7 +142,7 @@ def test_pavio_em_vela_sem_amplitude_e_zero():
     assert (st.gerar_sinais(f, "sup_res", {"exp": 5}) == 0).all()
 
 
-def test_niveis_sr_nao_atravessa_buraco_de_fim_de_semana():
+def test_niveis_sr_mantem_niveis_antigos_depois_do_buraco():
     df = _com_buraco(_m15_com_topos([1.1050, 1.1050]), horas=48)
     n = st.niveis_sr(df)
     assert n.index.equals(df.index)
@@ -206,3 +206,21 @@ def test_sup_res_nao_opera_ao_vivo_com_historico_curto():
     t = int(np.flatnonzero(cheio != 0)[-1])          # uma vela em que a série inteira opera
     assert st.decidir_agora(df.iloc[:t + 1], "sup_res", par) != 0
     assert st.decidir_agora(df.iloc[:t + 1].tail(1500), "sup_res", par) == 0
+
+
+def _com_buraco_apos(df: pd.DataFrame, barra: int, horas: int = 48) -> pd.DataFrame:
+    """Abre um buraco logo DEPOIS da barra M15 indicada; o resto é empurrado no tempo."""
+    corte = barra * 15 + 15
+    antes, depois = df.iloc[:corte], df.iloc[corte:].copy()
+    depois.index = depois.index + pd.Timedelta(hours=horas)
+    return pd.concat([antes, depois])
+
+
+def test_niveis_sr_nao_confirma_pivo_atravessando_buraco():
+    """Um 'topo' cujos vizinhos da direita estão do outro lado de um fim de semana não é
+    um topo: o preço pulou a emenda. Os topos ficam nas barras 20 e 25; com o buraco
+    logo depois da 25, só a 20 vale, e um toque só não faz nível."""
+    inteiro = _m15_com_topos([1.1050, 1.1050], barras=40)
+    assert st.niveis_sr(inteiro)["toques_res"].max() >= 2      # contíguo: vira nível
+    com_buraco = _com_buraco_apos(inteiro, barra=25)
+    assert st.niveis_sr(com_buraco)["toques_res"].max() < 2    # na emenda: não vira
