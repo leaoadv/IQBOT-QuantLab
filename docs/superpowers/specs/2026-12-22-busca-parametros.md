@@ -64,3 +64,26 @@ Duas validações independentes: uma no tempo, outra no ativo.
 
 Nenhuma configuração aprovada. Esse é o resultado mais provável e será relatado
 como resultado, não como "quase lá".
+
+## Janela de negociacao dos pares -op (medido em 22/12/2026)
+
+Os nove pares `-op` de moedas (EURUSD, GBPUSD, EURJPY, GBPJPY, USDJPY, NZDUSD,
+EURCHF, GBPCHF e XRPUSD) sairam dos DOIS livros entre 16:27 e 17:07 BRT. Depois
+disso nao havia nenhum par `-op` de moeda aberto no binary. O coletor seguia
+funcionando (266 linhas por leitura), entao foi fechamento, nao falha.
+
+A hora de ABERTURA nao foi medida: a coleta comecou as 13h BRT com os pares ja
+abertos. E a observacao e de UM dia, na semana do Natal, entao pode nao ser o
+horario normal.
+
+Por que isso importa: os sinais da rsi_boll se espalham quase por igual pelas 24
+horas (de 143 a 261 entradas por hora UTC, em 4.692 operacoes do EURUSD), ou
+seja, NAO se concentram no horario de mercado. Logo a densidade de 10,3
+operacoes/dia/par medida no backtest supoe 24 horas disponiveis. Com a janela da
+IQ, boa parte dessas operacoes simplesmente nao existe ao vivo:
+
+- 14,6% das entradas caem a partir das 20h UTC (17h BRT), ja fechado hoje;
+- 36,1% caem antes das 08h UTC (05h BRT), provavelmente fechado tambem.
+
+Se a janela for mesmo ~05h-16h30 BRT, o teste ao vivo acumula amostra a cerca de
+METADE do ritmo que o backtest sugere: algo como 5 operacoes/dia/par.
