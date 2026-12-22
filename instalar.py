@@ -24,7 +24,9 @@ NOME_ATALHO = "IQBOT Quant Lab.lnk"
 CREATE_NO_WINDOW = 0x08000000
 
 # A biblioteca da IQ Option não está no PyPI: o pip baixa direto do repositório dela no GitHub.
-IQOPTIONAPI = "https://github.com/iqoptionapi/iqoptionapi/archive/refs/heads/master.zip"
+# Versao FIXA (commit auditado em 21/12/2026): evita que uma alteracao futura da biblioteca,
+# que recebe a sua senha, seja instalada sem voce saber.
+IQOPTIONAPI = "https://github.com/iqoptionapi/iqoptionapi/archive/8a903cc094a74af1ed935a56a2d6b5a9ed3319d7.zip"
 
 
 def passo(texto: str) -> None:

@@ -15,7 +15,9 @@ Particularidades tratadas (ver README, seção "Por que o código é assim"):
 from __future__ import annotations
 
 import logging
+import getpass
 import os
+import sys
 import threading
 import time
 
@@ -68,9 +70,17 @@ class CorretoraIQ:
     def __init__(self, email: str | None = None, senha: str | None = None,
                  timeout: float = 30, max_tentativas: int = 8, pedir_2fa=input):
         self.email = email or os.getenv("IQ_EMAIL")
+        if not self.email:
+            raise RuntimeError("Defina IQ_EMAIL no arquivo .env")
+        # senha: parametro > .env (opcional) > digitada na hora, sem aparecer na tela
         self.senha = senha or os.getenv("IQ_PASSWORD")
-        if not self.email or not self.senha:
-            raise RuntimeError("Defina IQ_EMAIL e IQ_PASSWORD no arquivo .env")
+        if not self.senha:
+            if not (sys.stdin and sys.stdin.isatty()):
+                raise RuntimeError("Sem senha: rode pelo CMD (python main.py) para digita-la na hora, "
+                                   "ou defina IQ_PASSWORD no .env")
+            self.senha = getpass.getpass(f"Senha da IQ Option para {self.email} (nao aparece ao digitar): ")
+            if not self.senha:
+                raise RuntimeError("senha vazia")
         self.timeout = timeout
         self.max_tentativas = max_tentativas
         self.pedir_2fa = pedir_2fa
