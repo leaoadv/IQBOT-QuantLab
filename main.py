@@ -297,7 +297,7 @@ class Bot:
             lado = "CALL" if d > 0 else "PUT"
             self.sinais[ativo] = f"{lado} {agora.astimezone(FUSO_BR):%H:%M}"
             bloqueio = self.noticias.bloqueio(ativo, agora, exp)
-            payout = det["payout_valor"]
+            payout = self._payout(ativo, exp, det["payout_valor"])
             if not bloqueio and payout < self.cfg["ativos"]["payout_minimo"]:
                 bloqueio = f"payout {payout:.0%} abaixo do mínimo"
             if not bloqueio:
@@ -405,7 +405,7 @@ class Bot:
         # os planos normais não entram, para deixar as vagas de simultâneas livres para ela.
         import reabertura as rb
         rcfg = {**rb.PADRAO, **(self.cfg.get("reabertura") or {})}
-        reab = bool(rcfg.get("ativo")) or a.estado_salvo["plano"].get("otc") == "reabertura_otc"
+        reab = rb.esta_ligada(rcfg, a.estado_salvo["plano"].get("otc"))
         if reab and not getattr(self.c, "sincrono", False):
             if getattr(self, "atirador", None) is None:
                 self.atirador = rb.Atirador(self, rcfg)
@@ -457,6 +457,25 @@ class Bot:
             log.warning("não gravei o humor: %s", e)
         return leituras
 
+    def _payout(self, ativo: str, exp: int, padrao: float = 0.0) -> float:
+        """O payout do livro em que uma ordem com ESTA expiração cai.
+
+        ativos_abertos() devolve só o turbo (1 a 5 min). Uma estratégia de 15 min
+        opera no binary, onde o preço é outro: em EURUSD medimos 84% no turbo e 90%
+        no binary. Usar o número errado barraria um ativo que estava bom e gravaria
+        no banco um equilíbrio falso.
+
+        Devolve 0.0 quando aquele livro está fechado para o ativo — e zero reprova
+        no filtro de payout mínimo, que é o certo: ali a ordem não entraria mesmo."""
+        if not hasattr(self.c, "payout_em"):          # corretora antiga
+            return float(padrao)
+        try:
+            return float(self.c.payout_em(ativo, exp))
+        except Exception as e:  # noqa: BLE001
+            log.warning("payout de %s para exp %s indisponível (%s); uso %.0f%%",
+                        ativo, exp, e, float(padrao) * 100)
+            return float(padrao)
+
     def _pode_entrar(self, ativo, lado, payout, exp, eid, agora) -> bool:
         bloqueio = self.noticias.bloqueio(ativo, agora, exp)
         if not bloqueio and payout < self.cfg["ativos"]["payout_minimo"]:
@@ -500,10 +519,13 @@ class Bot:
                 continue
             lado = "CALL" if d > 0 else "PUT"
             self.sinais[a] = f"{lado} {agora.astimezone(FUSO_BR):%H:%M} ({ea.nome})"
-            if not self._pode_entrar(a, lado, pl.pares[a], ea.exp, ea.id, agora):
+            # pl.pares[a] veio de ativos_abertos(), que só lê o turbo; o livro certo
+            # é o da expiração DESTA variante (ea.exp), que pode não ser o do plano.
+            pay = self._payout(a, ea.exp, pl.pares[a])
+            if not self._pode_entrar(a, lado, pay, ea.exp, ea.id, agora):
                 resumo[-1] += "(BLOQUEADO)"
                 continue
-            self.exec.enviar(a, d, ea.exp, pl.pares[a], ea.id, pl.status == "aprovada")
+            self.exec.enviar(a, d, ea.exp, pay, ea.id, pl.status == "aprovada")
         return f"{e.nome} [{pl.mercado}]: " + (" ".join(resumo) or "nenhum par")
 
     def _operar_humor(self, agora, agora_ts, pl, leituras) -> str:
@@ -534,9 +556,10 @@ class Bot:
                 continue
             lado = "CALL" if d > 0 else "PUT"
             self.sinais[a] = f"{lado} {agora.astimezone(FUSO_BR):%H:%M} ({v:.0%} em CALL)"
-            if not self._pode_entrar(a, lado, pl.pares[a], exp, e.id, agora):
+            pay = self._payout(a, exp, pl.pares[a])
+            if not self._pode_entrar(a, lado, pay, exp, e.id, agora):
                 continue
-            if self.exec.enviar(a, d, exp, pl.pares[a], e.id, pl.status == "aprovada"):
+            if self.exec.enviar(a, d, exp, pay, e.id, pl.status == "aprovada"):
                 entradas += 1
         return f"{e.nome} [{pl.mercado}]: " + (" ".join(resumo) or "sem leitura ainda")
 
@@ -568,7 +591,7 @@ class Bot:
                 continue
             lado = "CALL" if d > 0 else "PUT"
             self.sinais[a] = f"{lado} {agora.astimezone(FUSO_BR):%H:%M} (reversão)"
-            payout = abertos[a]
+            payout = self._payout(a, exp, abertos[a])
             bloqueio = self.noticias.bloqueio(a, agora, exp)
             if not bloqueio and payout < self.cfg["ativos"]["payout_minimo"]:
                 bloqueio = f"payout {payout:.0%} abaixo do mínimo"
@@ -620,7 +643,7 @@ class Bot:
             if moeda:
                 resumo.append(f"[{a[:6]} pulado: já há operação com {moeda}]")
                 continue
-            payout = abertos.get(a, 0.0)
+            payout = self._payout(a, exp, abertos.get(a, 0.0))
             lado = "CALL" if d > 0 else "PUT"
             self.sinais[a] = f"{lado} {agora.astimezone(FUSO_BR):%H:%M} ({v:.0%} em CALL)"
             bloqueio = self.noticias.bloqueio(a, agora, exp)

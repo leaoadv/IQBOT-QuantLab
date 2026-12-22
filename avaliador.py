@@ -125,6 +125,7 @@ def testar_par(df: pd.DataFrame, ativo: str, janela_dias: int) -> list[dict]:
     df = df[df.index >= df.index[-1] - pd.Timedelta(days=janela_dias)]
     feats = st.features_base(df)     # calculado uma vez e reaproveitado por todas as estratégias
     feats_sr = None                  # ...menos pelas que precisam dos níveis do M15
+    feats_st = None                  # ...ou do SuperTrend
     linhas = []
     for e in catalogo.para_mercado(mercado):
         if not e.validavel:
@@ -135,6 +136,12 @@ def testar_par(df: pd.DataFrame, ativo: str, janela_dias: int) -> list[dict]:
                 feats_sr = st.features_sup_res(df, n_pivo=int(pe.get("n_pivo", 2)),
                                                tol_atr=float(pe.get("tol_atr", 0.25)))
             f_e = feats_sr
+        elif st.FAMILIAS[e.familia].precisa_st:
+            pe = e.params_completos()
+            if feats_st is None:
+                feats_st = st.features_supertrend(df, periodo=int(pe.get("periodo", 2)),
+                                                  fator=float(pe.get("fator", 2.0)))
+            f_e = feats_st
         else:
             f_e = feats
         tr = backtest.sem_empates(backtest.rodar(df, e.familia, e.params_completos(), feats=f_e))

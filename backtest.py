@@ -6,7 +6,10 @@ Regras:
 - CALL ganha se saída > entrada; PUT ganha se saída < entrada; igual = empate (devolve);
 - sem sobreposição: só uma operação aberta por vez (por ativo);
 - operações que atravessam buracos nos dados (fim de semana) são descartadas;
-- expiração >= 15 min: só entra em vela que abre em múltiplo de 15 min.
+- expiração > 5 min (mercado binary): a opção NÃO segura o prazo pedido — vence no
+  próximo quarto de hora, então o tempo em mercado varia de 8 a 22 minutos
+  (ver minutos_ate_vencer). vencimento="fixo" volta à regra antiga, que exigia
+  entrada em múltiplo de 15 para o prazo ser sempre exato.
 """
 from __future__ import annotations
 
@@ -16,44 +19,76 @@ import pandas as pd
 import strategy as st
 
 
+def minutos_ate_vencer(minuto: int) -> int:
+    """Quantos minutos uma opção de 15 min aberta NESTE minuto fica em mercado.
+
+    Copia a regra de iqoptionapi/expiration.py: candidatos são os quartos de hora
+    que faltam MAIS de 5 minutos, e vence o mais próximo de 15. Resultado: de 8 a
+    22 minutos, nunca exatamente 15 (salvo entrando no próprio quarto de hora).
+
+    Só depende do minuto dentro da hora, e por isso não muda com o fuso: todo fuso
+    usado aqui tem deslocamento de hora ou meia hora, e 30 % 15 == 0."""
+    r = int(minuto) % 15
+    primeiro = 15 - r if 15 - r > 5 else 30 - r      # o quarto mais próximo que vale
+    # entre ele e o seguinte (15 min depois), vence o mais perto de 15 minutos
+    return primeiro if abs(primeiro - 15) <= primeiro else primeiro + 15
+
+
+# tabela pronta para usar vetorizado (índice = minuto % 15)
+_PRAZO = np.array([minutos_ate_vencer(r) for r in range(15)], dtype=np.int64)
+PRAZO_MAXIMO = int(_PRAZO.max())
+
+
 def simular(df: pd.DataFrame, sinais: np.ndarray, exp: int,
-            permitir_sobreposicao: bool = False) -> pd.DataFrame:
+            permitir_sobreposicao: bool = False,
+            vencimento: str = "quarto") -> pd.DataFrame:
     n = len(df)
     sinais = np.asarray(sinais)
-    if n < exp + 2:
+    se_quarto = exp > 5 and vencimento == "quarto"    # mercado binary, prazo variável
+    limite = PRAZO_MAXIMO if se_quarto else exp
+    if n < limite + 2:
         return _vazio()
     o = df["open"].to_numpy()
     c = df["close"].to_numpy()
     t_ns = pd.DatetimeIndex(df.index).as_unit("ns").asi8  # nanossegundos
     passo = 60 * 10**9
-    cand = np.flatnonzero(sinais[: n - exp - 1] != 0) if n - exp - 1 > 0 else np.array([], int)
+    cand = np.flatnonzero(sinais[: n - limite - 1] != 0) if n - limite - 1 > 0 else np.array([], int)
     if len(cand) == 0:
         return _vazio()
-    # contiguidade: vela t+E deve estar exatamente E minutos depois de t
-    ok = (t_ns[cand + exp] - t_ns[cand]) == exp * passo
-    if exp >= 15:
+    # prazo de cada operação: fixo no turbo, pelo quarto de hora no binary.
+    # o minuto que conta é o da ENTRADA (cand+1), não o do sinal.
+    if se_quarto:
+        minuto_entrada = ((t_ns[cand] // passo) + 1) % 60
+        prazo = _PRAZO[minuto_entrada % 15]
+    else:
+        prazo = np.full(len(cand), exp, dtype=np.int64)
+    # contiguidade: a vela do vencimento tem que estar exatamente `prazo` minutos depois
+    ok = (t_ns[cand + prazo] - t_ns[cand]) == prazo * passo
+    if not se_quarto and exp >= 15:                   # regra antiga, em vencimento="fixo"
         prox_min = ((t_ns[cand] // passo) + 1) % 15
         ok &= prox_min == 0
-    cand = cand[ok]
+    cand, prazo = cand[ok], prazo[ok]
     if len(cand) == 0:
         return _vazio()
     if not permitir_sobreposicao:
-        sel = []
+        fica = np.zeros(len(cand), bool)
         livre = -1
-        for t in cand.tolist():
+        for i, (t, p_) in enumerate(zip(cand.tolist(), prazo.tolist())):
             if t >= livre:
-                sel.append(t)
-                livre = t + exp
-        cand = np.asarray(sel, dtype=int)
+                fica[i] = True
+                livre = t + p_
+        cand, prazo = cand[fica], prazo[fica]
+        if len(cand) == 0:
+            return _vazio()
     d = sinais[cand].astype(int)
     ent = o[cand + 1]
-    sai = c[cand + exp]
+    sai = c[cand + prazo]
     mov = np.sign(sai - ent)
     empate = mov == 0
     win = (mov == d) & ~empate
     tempo = df.index[cand + 1]
     return pd.DataFrame({
-        "t": cand, "entrada_hora": tempo, "saida_hora": df.index[cand + exp],
+        "t": cand, "entrada_hora": tempo, "saida_hora": df.index[cand + prazo],
         "dir": d, "entrada": ent, "saida": sai,
         "win": win.astype(int), "empate": empate.astype(int),
         "dia": tempo.normalize(),

@@ -104,6 +104,57 @@ def features_sup_res(df: pd.DataFrame, n_pivo: int = 2, tol_atr: float = 0.25) -
     return f
 
 
+def features_supertrend(df: pd.DataFrame, periodo: int = 2,
+                        fator: float = 2.0) -> pd.DataFrame:
+    """SuperTrend clássico, causal: a linha t só olha velas até t.
+
+    As bandas "grudam": enquanto a tendência não vira, a banda só se aperta na
+    direção do movimento, nunca afrouxa. É isso que faz o giro significar rompimento
+    de verdade, e não oscilação do ATR.
+
+    Devolve `st_dir` (+1 alta, -1 baixa), `st_giro` (a "setinha": a direção nova na
+    vela em que ela mudou, 0 nas demais) e `cor` (+1 vela de alta, -1 de baixa,
+    0 doji — fecha exatamente no abre).
+    """
+    h, l, c = df["high"].to_numpy(), df["low"].to_numpy(), df["close"].to_numpy()
+    meio = (h + l) / 2.0
+    a = ind.atr(df, periodo).to_numpy()
+    n = len(df)
+    sup = np.full(n, np.nan)   # banda de cima (vale na tendência de baixa)
+    inf = np.full(n, np.nan)   # banda de baixo (vale na tendência de alta)
+    dire = np.ones(n, dtype=np.int8)
+    for t in range(n):
+        if not np.isfinite(a[t]):
+            continue
+        cima, baixo = meio[t] + fator * a[t], meio[t] - fator * a[t]
+        if t == 0 or not np.isfinite(sup[t - 1]):
+            sup[t], inf[t], dire[t] = cima, baixo, 1
+            continue
+        sup[t] = cima if (cima < sup[t - 1] or c[t - 1] > sup[t - 1]) else sup[t - 1]
+        inf[t] = baixo if (baixo > inf[t - 1] or c[t - 1] < inf[t - 1]) else inf[t - 1]
+        if dire[t - 1] == 1:
+            dire[t] = -1 if c[t] < inf[t] else 1
+        else:
+            dire[t] = 1 if c[t] > sup[t] else -1
+    f = pd.DataFrame(index=df.index)
+    f["st_dir"] = dire
+    virou = np.zeros(n, dtype=np.int8)
+    virou[1:] = np.where(dire[1:] != dire[:-1], dire[1:], 0)
+    # enquanto o ATR aquece não há indicador, logo não há giro
+    virou[~np.isfinite(a)] = 0
+    f["st_giro"] = virou
+    f["cor"] = np.sign(df["close"].to_numpy() - df["open"].to_numpy()).astype(np.int8)
+    return f
+
+
+def _sig_supertrend_rev(f, p):
+    """Regra do vídeo: o giro do SuperTrend arma o gatilho, mas a entrada é na vela
+    SEGUINTE, contra a cor dela. Doji (fecha == abre) não opera: é indecisão."""
+    armado = f["st_giro"].shift(1).fillna(0).to_numpy() != 0
+    cor = f["cor"].to_numpy()
+    return np.where(armado, -cor, 0)
+
+
 def features_dxy(df: pd.DataFrame, usd_index: pd.Series, exposicao: int) -> pd.DataFrame:
     """usd_index: log do índice do dólar (alinhado ao df). exposicao: +1 se o par
     sobe quando o dólar sobe (USDJPY), -1 se cai (EURUSD)."""
@@ -374,6 +425,7 @@ class Familia:
     grade: dict = field(default_factory=dict)  # parâmetros (sem 'lado' e 'exp')
     precisa_dxy: bool = False
     precisa_sr: bool = False                   # usa os níveis do M15 (features_sup_res)
+    precisa_st: bool = False                   # usa o SuperTrend (features_supertrend)
     velas_minimas: int = 300                   # velas de 1 min que a decisão AO VIVO exige
 
     def combinacoes(self):
@@ -402,6 +454,11 @@ FAMILIAS: dict[str, Familia] = {
                         _sig_rsi_boll, {}),
     "sup_res": Familia("sup_res", "Suporte/resistência do M15: rejeição com pavio longo no nível",
                        _sig_sup_res, {}, precisa_sr=True, velas_minimas=velas_sup_res()),
+    "supertrend_rev": Familia("supertrend_rev",
+                              "Vídeo: giro do SuperTrend(2,2), espera a vela seguinte e entra contra a cor dela",
+                              _sig_supertrend_rev,
+                              {"periodo": [2], "fator": [2.0]}, precisa_st=True,
+                              velas_minimas=60),
     "humor": Familia("humor", "Contra a multidão: opera contra a maioria dos traders (humor da IQ) — só ao vivo",
                      _sig_humor, {"limite": [0.6, 0.7, 0.8]}),
     "confluencia": Familia("confluencia", "Confluência: n ou mais sinais de reversão concordando (RSI, Bollinger, "
@@ -425,6 +482,10 @@ def calcular_features(df: pd.DataFrame, familia: str, usd_index: pd.Series | Non
         p = params or {}
         return features_sup_res(df, n_pivo=int(p.get("n_pivo", 2)),
                                 tol_atr=float(p.get("tol_atr", 0.25)))
+    if FAMILIAS[familia].precisa_st:
+        p = params or {}
+        return features_supertrend(df, periodo=int(p.get("periodo", 2)),
+                                   fator=float(p.get("fator", 2.0)))
     return features_base(df)
 
 
