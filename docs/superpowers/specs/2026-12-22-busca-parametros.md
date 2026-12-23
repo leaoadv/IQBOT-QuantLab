@@ -87,3 +87,48 @@ IQ, boa parte dessas operacoes simplesmente nao existe ao vivo:
 
 Se a janela for mesmo ~05h-16h30 BRT, o teste ao vivo acumula amostra a cerca de
 METADE do ritmo que o backtest sugere: algo como 5 operacoes/dia/par.
+
+## Correcao: a janela e MUITO maior (medido em 23/12/2026)
+
+O palpite acima de "~05h-16h30 BRT" estava errado, e o log do robo ao vivo
+corrigiu. Na madrugada de 22 para 23/12 os pares -op reabriram entre
+**22:58 e 23:01 BRT** -- nao de manha. A contagem subiu em ondas, como o
+pregao mundial: 10 pares as 23:01, 15 as 01:03, 19 as 04:01 BRT.
+
+Juntando com o fechamento medido em 22/12 (~16h30 BRT), a janela e de cerca de
+**17,5 horas por dia**, nao 11. A previsao de "metade do ritmo do backtest"
+acima e, portanto, pessimista demais; nao a corrigi em numero porque uma noite
+nao basta para fixar a densidade real.
+
+## Os dois pares nao sao duas apostas (medido em 23/12/2026)
+
+Na primeira noite ao vivo, a rsi_boll_m15 disparou UMA vez (01:00 BRT) e
+disparou nos DOIS pares no mesmo minuto, na mesma direcao. As duas ordens
+perderam juntas. Fui medir se isso e coincidencia: nao e.
+
+Na janela de 92.738 minutos em que ha vela dos dois pares:
+
+- sinal so no EURUSD: 2.125
+- sinal so no GBPUSD: 2.026
+- sinal nos DOIS no mesmo minuto: **1.192**
+- esperado por acaso, se fossem independentes: **115**
+- razao observado/esperado: **10,4x**
+- dos 1.192 simultaneos, apontam para a mesma direcao: **1.191 (99,9%)**
+
+Ou seja, **35,9%** das entradas do EURUSD acontecem junto com uma entrada igual
+no GBPUSD. Faz sentido: os dois sao pares contra o dolar, e a rsi_boll le
+sobrecompra/sobrevenda -- quando o dolar se mexe, os dois esticam juntos.
+
+Consequencias, com numero:
+
+- Um disparo simultaneo nao e 2 apostas de 3,00; e ~1 aposta de 6,00. Isso
+  infla o desvio-padrao do acumulado em **1,17x**. O 2-sigma em 1.000 entradas
+  sobe de 180 para **210** -- ainda abaixo do teto de 300, entao a configuracao
+  de risco continua valendo (era o que esse teto tinha de cobrir).
+- Para INFORMACAO, porem, um par simultaneo vale ~1 observacao, nao 2. A amostra
+  efetiva e **81,8%** do nominal: para valer 1.000 operacoes independentes,
+  precisamos de **~1.223** operacoes registradas.
+
+Nao mexi na configuracao por causa disso: o robo tomar as duas pontas e
+alavancagem, nao erro, e o teto de risco cobre. O ajuste e na ANALISE -- ao
+julgar o acerto, um minuto com entrada nos dois pares conta como uma observacao.
