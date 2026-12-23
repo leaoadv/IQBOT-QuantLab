@@ -503,16 +503,23 @@ def decidir_agora(df_fechados: pd.DataFrame, familia: str, params: dict,
     curto demais produziria sinais diferentes dos medidos no backtest (os níveis do M15
     precisam de dias), e operar uma versão degradada do que foi validado é pior do que
     não operar. Suba `estrategia.candles_historico` para habilitar essas famílias.
+
+    NÃO filtra por minuto do relógio. Até 23/12/2026 havia aqui um `if exp >= 15` que
+    só deixava entrar quando o minuto seguinte fosse múltiplo de 15 — a regra ANTIGA,
+    de quando se supunha vencimento fixo em 15 minutos. O `backtest.simular` passou a
+    modelar o vencimento real (cai no próximo quarto de hora que falte mais de 5 min)
+    e deixou essa regra só no modo `vencimento="fixo"`; aqui ela ficou valendo sempre.
+    O efeito medido: das 7.402 entradas que sustentam o acerto de 53,0% da rsi_boll_m15,
+    o robô ao vivo só tomava as 336 que caíam no quarto de hora — ~1 operação por dia
+    por par, uns 30 meses para concluir qualquer coisa, contra ~40 dias. E o backtest
+    do subconjunto não mostrou vantagem alguma nele (55,1% com IC de 49,7 a 60,3).
+    Quem quiser comparar com resultados antigos usa `vencimento="fixo"` no backtest,
+    não uma trava aqui: as duas pontas têm de gerar o MESMO sinal.
     """
     if len(df_fechados) < FAMILIAS[familia].velas_minimas:
         return 0
     f = calcular_features(df_fechados, familia, usd_index, exposicao, params)
     s = gerar_sinais(f.iloc[-1:], familia, params)
-    exp = int(params.get("exp", 1))
-    if exp >= 15:
-        prox = df_fechados.index[-1] + pd.Timedelta(minutes=1)
-        if prox.minute % 15 != 0:
-            return 0
     return int(s[-1])
 
 

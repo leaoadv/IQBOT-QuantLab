@@ -147,3 +147,33 @@ def test_nao_atravessa_buraco_na_serie():
         janela = df.loc[l["entrada_hora"]:l["saida_hora"]]
         prazo = int((l["saida_hora"] - l["entrada_hora"]) / pd.Timedelta(minutes=1))
         assert len(janela) == prazo + 1, "a janela tem buraco"
+
+
+def test_decidir_agora_entra_fora_do_quarto_de_hora():
+    """O espelho ao vivo de test_entra_em_qualquer_minuto_nao_so_no_quarto.
+
+    O simular (vencimento="quarto", o padrao) aceita entrada em qualquer minuto;
+    o decidir_agora aplicava a regra antiga sempre, zerando 14 de cada 15 minutos.
+    Com isso o robo operava um subconjunto de 336 entradas de um backtest de 7.402
+    -- amostra de ~1 operacao por dia por par, ~30 meses para concluir qualquer
+    coisa, contra ~40 dias sem a trava."""
+    import numpy as np
+    import strategy as st
+
+    n = 900
+    rng = np.random.default_rng(11)
+    c = 1.10 + np.cumsum(rng.normal(0, 2e-4, n))
+    df = pd.DataFrame({"open": c, "high": c + 1e-4, "low": c - 1e-4, "close": c,
+                       "volume": 1.0},
+                      index=pd.date_range("2026-03-02 00:00", periods=n, freq="1min",
+                                          tz="UTC"))
+    params = {"exp": 15, "lado": 1}
+    f = st.calcular_features(df, "rsi_boll", params=params)
+    s = st.gerar_sinais(f, "rsi_boll", params)
+
+    fora = [t for t in range(600, n) if s[t] != 0
+            and (df.index[t] + pd.Timedelta(minutes=1)).minute % 15 != 0]
+    assert fora, "a serie do teste nao gerou sinal fora do quarto de hora"
+    for t in fora[:40]:
+        assert st.decidir_agora(df.iloc[: t + 1], "rsi_boll", params) == s[t], (
+            f"minuto {df.index[t]}: o vivo devolveu 0 e o backtest contou a entrada")

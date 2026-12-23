@@ -39,6 +39,13 @@ def test_dxy_sem_futuro():
     ("bollinger", {"k": 2.0, "lado": -1, "exp": 5}),
     ("ema_cross", {"exp": 5, "lado": 1}),
     ("rsi_boll", {"exp": 5, "lado": 1}),
+    # exp 15 e a configuracao que o robo roda de verdade (rsi_boll_m15). A lista so
+    # tinha exp 5, e era justamente em 15 que o vivo divergia do backtest: o
+    # decidir_agora aplicava a regra ANTIGA (so entrar em multiplo de 15), que o
+    # simular so aplica em vencimento="fixo". Resultado: 14 de cada 15 entradas
+    # medidas nunca aconteciam ao vivo.
+    ("rsi_boll", {"exp": 15, "lado": 1}),
+    ("ema_cross", {"exp": 15, "lado": 1}),
     ("sup_res", {"exp": 5, "lado": 1, "n_pivo": 2, "min_toques": 2,
                  "tol_atr": 0.25, "pavio": 0.6}),
 ])
