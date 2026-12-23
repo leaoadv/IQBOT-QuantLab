@@ -42,10 +42,14 @@ class CorretoraFalsa:
     sincrono = True  # resultado calculado na hora (relógio simulado)
 
     def __init__(self, relogio, ativos=None, seed: int = 3, saldo: float = 1000.0,
-                 payout: float = 0.87, minutos: int = 20000, falha_compra_a_cada: int = 0):
+                 payout: float = 0.87, minutos: int = 20000, falha_compra_a_cada: int = 0,
+                 payouts_mercado: dict | None = None):
         self.relogio = relogio
         self.ativos = ativos or {"EURUSD-op": 1.10, "GBPUSD-op": 1.27, "USDJPY-op": 150.0}
         self._payout = payout
+        # {ativo: {"turbo": x, "binary": y}} para testar expiracoes em livros
+        # diferentes; None = mesmo payout nos dois, como era antes.
+        self._payouts_mercado = payouts_mercado
         self._saldo = saldo
         self._ordens: dict[int, dict] = {}
         self._prox = 1
@@ -75,6 +79,15 @@ class CorretoraFalsa:
 
     def payout(self, ativo):
         return self._payout
+
+    def payout_em(self, ativo, exp_min, max_idade: float = 60.0):
+        """O payout do livro em que uma ordem com esta expiracao cai."""
+        import connection as con
+
+        if self._payouts_mercado is None:
+            return self._payout
+        livro = con.mercado_da_expiracao(exp_min)
+        return float(self._payouts_mercado.get(ativo, {}).get(livro, 0.0))
 
     def hora_servidor(self):
         return self.relogio.agora()

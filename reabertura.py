@@ -44,6 +44,16 @@ PADRAO = {"ativo": True, "reserva_antes_s": 120, "reserva_depois_s": 60, "z_min"
           "intervalo_s": 0.25, "preparar_s": 420.0, "velas": 1600}
 
 
+def esta_ligada(cfg: dict, plano_otc: str | None) -> bool:
+    """A reabertura esta ligada? Dois interruptores, nao um.
+
+    Ela roda por conta propria (`ativo`) OU porque o plano de OTC aponta para ela.
+    Desligar so o `ativo` e a armadilha: o plano religa tudo. Esta funcao existe
+    porque a condicao estava escrita a mao em main.py e aqui, e duas copias da
+    mesma regra divergem com o tempo."""
+    return bool(cfg.get("ativo")) or plano_otc == "reabertura_otc"
+
+
 def proximas_janelas(agora: datetime, horizonte_min: float = 30) -> list[tuple[datetime, list[str]]]:
     """Janelas (instante da reabertura em UTC, pares) que caem entre agora e agora + horizonte."""
     local = agora.astimezone(FUSO_BR)
@@ -144,7 +154,7 @@ class Atirador:
         b = self.bot
         if b.auto is None:
             return False
-        ligada = bool(self.cfg.get("ativo")) or b.auto.estado_salvo["plano"].get("otc") == "reabertura_otc"
+        ligada = esta_ligada(self.cfg, b.auto.estado_salvo["plano"].get("otc"))
         return ligada and time.time() - getattr(b, "ultimo_passo_real", 0) < 150     # bot rodando
 
     def status(self) -> str:

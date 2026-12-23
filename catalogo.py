@@ -68,6 +68,42 @@ CATALOGO: list[Estrategia] = [
     Estrategia("confluencia_4_m5", "Confluência 4+ sinais (M5)", "confluencia", {"n": 4, "exp": 5},
                mercados=("op",),
                descricao="Igual, com 4 ou mais sinais: mais entradas, um pouco menos de acerto (52,7%)."),
+    # --- As três estratégias escolhidas pelo Gabriel (NÃO VALIDADAS: em teste) ---
+    Estrategia("ema_cross_m5", "Médias 9/21 (exp 5 min)", "ema_cross", {"exp": 5},
+               mercados=("op",),
+               descricao="Cruzamento da EMA 9 com a EMA 21; expiração 5 min. NÃO VALIDADA."),
+    Estrategia("ema_cross_m15", "Médias 9/21 (exp 15 min)", "ema_cross", {"exp": 15},
+               mercados=("op",),
+               descricao="Mesmo cruzamento, expiração 15 min (vence no próximo quarto de hora, "
+                         "8 a 22 min em mercado). REFUTADA: 49,4% de acerto em 8.899 operações "
+                         "fora da amostra, contra equilíbrio de 52,6%."),
+    Estrategia("rsi_boll_m5", "RSI + Bollinger (exp 5 min)", "rsi_boll", {"exp": 5},
+               mercados=("op",),
+               descricao="Fecha fora da banda de 2 desvios com RSI 14 em extremo (30/70); "
+                         "entra contra, expiração 5 min. NÃO VALIDADA."),
+    # os indicadores NAO entram aqui de proposito: a familia rsi_boll le RSI 14 (30/70)
+    # e Bollinger 20 de 2 desvios de valores fixos em strategy.py. Passar isso nos
+    # params nao mudaria nada e faria parecer que da para ajustar.
+    Estrategia("rsi_boll_m15", "RSI + Bollinger (exp 15 min)", "rsi_boll", {"exp": 15},
+               mercados=("op",),
+               descricao="Mesmos indicadores da versão de 5 min, só muda a expiração: vence no "
+                         "próximo quarto de hora (8 a 22 min em mercado), no mercado binary. "
+                         "A única das três que não foi refutada: 53,0% de acerto "
+                         "[51,9-54,1] em 7.664 operações, contra equilíbrio de 52,6% com o "
+                         "payout de 90% medido em EURUSD/GBPUSD. O intervalo atravessa a linha, "
+                         "e o payout tem folga de só 1,32 ponto (abaixo de 88,7% fica negativa). "
+                         "NÃO VALIDADA."),
+    Estrategia("sup_res_m5", "Suporte e resistência M15 (exp 5 min)", "sup_res",
+               {"exp": 5, "n_pivo": 2, "min_toques": 2, "tol_atr": 0.25, "pavio": 0.6},
+               mercados=("op",),
+               descricao="Nível do M15 com 2 ou mais toques; entra a favor da rejeição quando a vela "
+                         "encosta com pavio longo (>60%); expiração 5 min. NÃO VALIDADA."),
+    Estrategia("supertrend_rev_m1", "SuperTrend 2,2 — reversão da vela seguinte (exp 1 min)",
+               "supertrend_rev", {"exp": 1, "periodo": 2, "fator": 2.0},
+               mercados=("op",),
+               descricao="Estratégia de um vídeo: o giro do SuperTrend(2,2) arma o gatilho, espera-se "
+                         "a vela seguinte e entra-se contra a cor dela (doji não opera); expiração "
+                         "1 vela. O vídeo a usa com até 3 tentativas dobrando. NÃO VALIDADA."),
     Estrategia("humor_70", "Contra a multidão (humor 70%)", "humor", {"limite": 0.70, "exp": 1},
                mercados=("otc",), validavel=False,
                descricao="70% ou mais dos traders de um lado → entra do outro, expiração 1 min. "

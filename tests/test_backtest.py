@@ -42,7 +42,17 @@ def test_buraco_nos_dados_descarta():
     assert list(tr["t"]) == [0]
 
 
-def test_expiracao_15_so_no_quarto_de_hora():
+def test_expiracao_15_so_no_quarto_de_hora_no_modo_fixo():
+    """Esta era a regra PADRAO ate 22/12/2026, e estava errada: a IQ aceita entrada
+    em qualquer minuto com duracao 15 e vence no proximo quarto de hora (ver
+    tests/test_vencimento_quarto.py). A regra antiga segue disponivel, explicita,
+    para comparar resultados antigos; o padrao agora e o vencimento por quarto."""
+    df = _df(list(np.linspace(1, 2, 80)), inicio="2024-01-01 10:00")
+    tr = bt.simular(df, np.ones(80, int), 15, vencimento="fixo")
+    assert all(h.minute % 15 == 0 for h in tr["entrada_hora"])
+
+
+def test_expiracao_15_padrao_entra_fora_do_quarto_de_hora():
     df = _df(list(np.linspace(1, 2, 80)), inicio="2024-01-01 10:00")
     tr = bt.simular(df, np.ones(80, int), 15)
-    assert all(h.minute % 15 == 0 for h in tr["entrada_hora"])
+    assert not all(h.minute % 15 == 0 for h in tr["entrada_hora"])

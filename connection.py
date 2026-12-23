@@ -15,7 +15,9 @@ Particularidades tratadas (ver README, seção "Por que o código é assim"):
 from __future__ import annotations
 
 import logging
+import getpass
 import os
+import sys
 import threading
 import time
 
@@ -62,15 +64,63 @@ def velas_para_df(velas: list[dict], tamanho_s: int, agora_servidor: float | Non
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
+MERCADOS = ("turbo", "binary")
+
+
+def mercado_da_expiracao(exp_min: int) -> str:
+    """Em qual livro de precos a ordem cai.
+
+    Nao e escolha nossa: buyv3 pede o indice a expiration.get_expiration_time,
+    e as cinco primeiras posicoes sao os minutos 1..5 (turbo); dai em diante
+    sao os quartos de hora (binary). Payout de m5 e de m15 sao numeros
+    DIFERENTES, logo o ponto de equilibrio tambem e."""
+    exp = int(exp_min)
+    if exp < 1:
+        raise ValueError(f"expiracao invalida: {exp_min}")
+    return "turbo" if exp <= 5 else "binary"
+
+
+def payouts_por_mercado(data: dict) -> dict[str, dict[str, float]]:
+    """{ativo: {mercado: payout}} a partir do get_all_init_v2.
+
+    So entra mercado ABERTO para aquele ativo (enabled e nao suspenso): um
+    ativo aberto no turbo pode estar fechado no binary, e nesse caso nao ha
+    payout de 15 min para ele agora. Comissao ilegivel nao vira 0.0 disfarcado
+    de preco: o ativo simplesmente nao entra."""
+    out: dict[str, dict[str, float]] = {}
+    for mercado in MERCADOS:
+        bloco = (data or {}).get(mercado) or {}
+        for a in (bloco.get("actives") or {}).values():
+            nome = str(a.get("name", "")).split(".", 1)[-1]
+            if not nome:
+                continue
+            if not a.get("enabled") or a.get("is_suspended"):
+                continue
+            try:
+                comissao = float(a["option"]["profit"]["commission"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            out.setdefault(nome, {})[mercado] = round((100 - comissao) / 100, 4)
+    return out
+
+
 class CorretoraIQ:
     """Implementa a interface de corretora usada pelo bot (ver fake_broker.py)."""
 
     def __init__(self, email: str | None = None, senha: str | None = None,
                  timeout: float = 30, max_tentativas: int = 8, pedir_2fa=input):
         self.email = email or os.getenv("IQ_EMAIL")
+        if not self.email:
+            raise RuntimeError("Defina IQ_EMAIL no arquivo .env")
+        # senha: parametro > .env (opcional) > digitada na hora, sem aparecer na tela
         self.senha = senha or os.getenv("IQ_PASSWORD")
-        if not self.email or not self.senha:
-            raise RuntimeError("Defina IQ_EMAIL e IQ_PASSWORD no arquivo .env")
+        if not self.senha:
+            if not (sys.stdin and sys.stdin.isatty()):
+                raise RuntimeError("Sem senha: rode pelo CMD (python main.py) para digita-la na hora, "
+                                   "ou defina IQ_PASSWORD no .env")
+            self.senha = getpass.getpass(f"Senha da IQ Option para {self.email} (nao aparece ao digitar): ")
+            if not self.senha:
+                raise RuntimeError("senha vazia")
         self.timeout = timeout
         self.max_tentativas = max_tentativas
         self.pedir_2fa = pedir_2fa
@@ -154,6 +204,31 @@ class CorretoraIQ:
         if ativo not in self._payout:
             self.ativos_abertos()
         return self._payout.get(ativo, 0.0)
+
+    def payouts_por_expiracao(self) -> dict[str, dict[str, float]]:
+        """{ativo: {"turbo": p, "binary": p}} dos mercados abertos agora.
+
+        ativos_abertos() ignora o binary; quem opera 15 min precisa deste."""
+        self.garantir_conexao()
+        with self._trava_api:
+            data = chamar(self.api.get_all_init_v2, timeout=self.timeout + 5)
+        if not data or not any(m in data for m in MERCADOS):
+            raise RuntimeError("get_all_init_v2 nao respondeu")
+        self._payout_mercado = payouts_por_mercado(data)
+        self._payout_lido_em = time.time()
+        return self._payout_mercado
+
+    def payout_em(self, ativo: str, exp_min: int, max_idade: float = 60.0) -> float:
+        """O payout que vale para ESTA expiracao. 0.0 = mercado fechado agora.
+
+        O resultado fica em cache por `max_idade` segundos: sem isso seria uma ida
+        a rede por sinal, e com cache eterno o robo entraria a 87% achando que sao
+        90% (o payout muda ao longo do dia)."""
+        mercado = mercado_da_expiracao(exp_min)
+        idade = time.time() - getattr(self, "_payout_lido_em", 0.0)
+        if not getattr(self, "_payout_mercado", None) or idade > max_idade:
+            self.payouts_por_expiracao()
+        return float(self._payout_mercado.get(ativo, {}).get(mercado, 0.0))
 
     def _registrar(self, ativo: str) -> None:
         from iqoptionapi import constants
